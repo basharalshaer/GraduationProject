@@ -1,4 +1,5 @@
-﻿using Tafaqqad.Api.Models.Enums;
+﻿using System.ComponentModel.DataAnnotations;
+using Tafaqqad.Api.Models.Enums;
 
 namespace Tafaqqad.Api.Models.Entities;
 
@@ -27,6 +28,10 @@ public class Booking
     public string? RejectionReason { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    /// Changes automatically on every update; EF uses it to detect two people saving at once.
+    [Timestamp]
+    public byte[] RowVersion { get; set; } = null!;
 
     public ICollection<BookingStatusHistory> StatusHistory { get; set; } = new List<BookingStatusHistory>();
     public Payment? Payment { get; set; }

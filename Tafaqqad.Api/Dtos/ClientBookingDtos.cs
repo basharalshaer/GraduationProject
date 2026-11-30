@@ -44,3 +44,67 @@ public class CreateBookingResponse
     public bool EmailSent { get; set; }
     public string Message { get; set; } = string.Empty;
 }
+
+public class ClientBookingListItemDto
+{
+    public Guid Id { get; set; }
+    public string Status { get; set; } = string.Empty;   // Requested, PriceProposed, ...
+    public string Tab { get; set; } = string.Empty;      // awaiting-office, awaiting-me, in-progress, completed, closed
+    public DateOnly ScheduledDate { get; set; }
+    public decimal InitialPrice { get; set; }
+    public decimal? FinalPrice { get; set; }
+    public DateTime CreatedAt { get; set; }
+
+    public Guid OfficeId { get; set; }
+    public string OfficeName { get; set; } = string.Empty;
+    public string? OfficeLogoUrl { get; set; }
+
+    public string PropertyType { get; set; } = string.Empty;
+    public string Address { get; set; } = string.Empty;
+    public decimal AreaM2 { get; set; }
+
+    public string? EngineerName { get; set; }            // null until the office assigns one
+    public bool ReportIssued { get; set; }
+}
+
+public class ClientBookingListResponse : PagedResult<ClientBookingListItemDto>
+{
+    /// Number of bookings in each tab, for the badges: all, awaiting-office, awaiting-me, ...
+    public Dictionary<string, int> Counts { get; set; } = new();
+}
+
+public class ClientBookingOfficeDto
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string City { get; set; } = string.Empty;
+    public string? Phone { get; set; }
+    public string? LogoUrl { get; set; }
+}
+
+public class ClientBookingDetailsDto
+{
+    public Guid Id { get; set; }
+    public string Status { get; set; } = string.Empty;
+    public string Tab { get; set; } = string.Empty;
+    public bool CanCancel { get; set; }
+    public DateOnly ScheduledDate { get; set; }
+    public decimal InitialPrice { get; set; }
+    public decimal? FinalPrice { get; set; }
+    public string? PriceReason { get; set; }
+    public string? RejectionReason { get; set; }
+    public DateTime CreatedAt { get; set; }
+
+    public ClientBookingOfficeDto Office { get; set; } = new();
+    public BookingPropertyDto Property { get; set; } = new();
+    public BookingEngineerDto? Engineer { get; set; }        // after the office assigns one
+    public BookingPaymentDto? Payment { get; set; }          // after paying
+    public BookingReportSummaryDto? Report { get; set; }     // only once issued
+    public List<BookingHistoryItemDto> History { get; set; } = new();
+}
+
+public class CancelBookingRequest
+{
+    [System.ComponentModel.DataAnnotations.StringLength(500)]
+    public string? Reason { get; set; }
+}
