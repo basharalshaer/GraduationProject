@@ -25,6 +25,19 @@ public class ClientBookingsController : ClientApiController
         BookingStatus.PriceProposed, BookingStatus.PriceApproved
     };
 
+    /// The tabs of the "My bookings" page, in display order. Each status belongs to exactly one tab.
+    private static readonly (string Key, BookingStatus[] Statuses)[] Tabs =
+    {
+        ("awaiting-office", new[] { BookingStatus.Requested, BookingStatus.Accepted }),
+        ("awaiting-me",     new[] { BookingStatus.PriceProposed, BookingStatus.PriceApproved }),
+        ("in-progress",     new[] { BookingStatus.Paid, BookingStatus.InProgress }),
+        ("completed",       new[] { BookingStatus.Completed }),
+        ("closed",          new[] { BookingStatus.Rejected, BookingStatus.Cancelled })
+    };
+
+    private static string TabOf(BookingStatus status) =>
+        Tabs.First(t => t.Statuses.Contains(status)).Key;
+
     private readonly IAppEmailSender _email;
     private readonly ILogger<ClientBookingsController> _logger;
 
@@ -187,6 +200,99 @@ public class ClientBookingsController : ClientApiController
             SizeBand = string.IsNullOrEmpty(price.SizeBand) ? null : price.SizeBand,
             EmailSent = emailSent,
             Message = "Your request was sent. The office will reply with the final price."
+        });
+    }    /// <summary>The client's own bookings, newest first, with counts per tab.</summary>
+         /// <param name="tab">all (default), awaiting-office, awaiting-me, in-progress, completed or closed.</param>
+         /// <param name="page">Page number, starting at 1.</param>
+         /// <param name="pageSize">Items per page (1–50).</param>
+    [HttpGet]
+    public async Task<IActionResult> List([FromQuery] string? tab,
+        [FromQuery] int page = 1, [FromQuery] int pageSize = 10)
+    {
+        var clientId = CurrentUserId;
+        if (clientId is null) return Unauthorized();
+
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 50);
+
+        var tabKey = string.IsNullOrWhiteSpace(tab) ? "all" : tab.Trim().ToLowerInvariant();
+        var selected = Tabs.FirstOrDefault(t => t.Key == tabKey);
+        if (tabKey != "all" && selected.Key is null)
+            return BadRequest(new
+            {
+                message = $"Unknown tab '{tab}'. Use: all, {string.Join(", ", Tabs.Select(t => t.Key))}.",
+                code = "UNKNOWN_TAB"
+            });
+
+        // Only this client's bookings - the id comes from the token
+        var mine = Db.Bookings.AsNoTracking().Where(b => b.ClientId == clientId);
+
+        // Badge numbers: one GROUP BY in the database, then sum per tab in memory (at most 9 rows)
+        var byStatus = await mine
+            .GroupBy(b => b.Status)
+            .Select(g => new { Status = g.Key, Count = g.Count() })
+            .ToListAsync();
+
+        var counts = new Dictionary<string, int> { ["all"] = byStatus.Sum(x => x.Count) };
+        foreach (var (key, statuses) in Tabs)
+            counts[key] = byStatus.Where(x => statuses.Contains(x.Status)).Sum(x => x.Count);
+
+        var filtered = mine;
+        if (tabKey != "all")
+        {
+            var statuses = selected.Statuses;
+            filtered = mine.Where(b => statuses.Contains(b.Status));
+        }
+
+        var total = await filtered.CountAsync();
+
+        var rows = await filtered
+            .OrderByDescending(b => b.CreatedAt)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(b => new
+            {
+                b.Id,
+                b.Status,
+                b.ScheduledDate,
+                b.InitialPrice,
+                b.FinalPrice,
+                b.CreatedAt,
+                b.OfficeId,
+                OfficeName = b.Office.Name,
+                OfficeHasLogo = b.Office.LogoUrl != null && b.Office.LogoUrl != "",
+                PropertyType = b.Property.Type,
+                b.Property.Address,
+                b.Property.AreaM2,
+                EngineerName = b.Engineer != null ? b.Engineer.User.FullName : null,
+                ReportIssued = b.Report != null && b.Report.Status == ReportStatus.Issued
+            })
+            .ToListAsync();
+
+        return Ok(new ClientBookingListResponse
+        {
+            Total = total,
+            Page = page,
+            PageSize = pageSize,
+            Counts = counts,
+            Items = rows.Select(r => new ClientBookingListItemDto
+            {
+                Id = r.Id,
+                Status = r.Status.ToString(),
+                Tab = TabOf(r.Status),
+                ScheduledDate = r.ScheduledDate,
+                InitialPrice = r.InitialPrice,
+                FinalPrice = r.FinalPrice,
+                CreatedAt = r.CreatedAt,
+                OfficeId = r.OfficeId,
+                OfficeName = r.OfficeName,
+                OfficeLogoUrl = r.OfficeHasLogo ? $"/api/offices/{r.OfficeId}/logo" : null,  // public URL, never the stored path
+                PropertyType = r.PropertyType.ToString(),
+                Address = r.Address,
+                AreaM2 = r.AreaM2,
+                EngineerName = r.EngineerName,
+                ReportIssued = r.ReportIssued
+            }).ToList()
         });
     }
 
