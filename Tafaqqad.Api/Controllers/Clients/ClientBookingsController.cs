@@ -189,7 +189,8 @@ public class ClientBookingsController : ClientApiController
             _logger.LogWarning(ex, "Could not email office {OfficeId} about booking {BookingId}", office.Id, booking.Id);
         }
 
-        return StatusCode(StatusCodes.Status201Created, new CreateBookingResponse
+        // 201 + a Location header pointing at GET api/client/bookings/{id}
+        return CreatedAtAction(nameof(Details), new { id = booking.Id }, new CreateBookingResponse
         {
             Id = booking.Id,
             Status = booking.Status.ToString(),
@@ -201,7 +202,8 @@ public class ClientBookingsController : ClientApiController
             EmailSent = emailSent,
             Message = "Your request was sent. The office will reply with the final price."
         });
-    }    /// <summary>The client's own bookings, newest first, with counts per tab.</summary>
+    } 
+          /// <summary> The client's own bookings, newest first, with counts per tab.</summary>
          /// <param name="tab">all (default), awaiting-office, awaiting-me, in-progress, completed or closed.</param>
          /// <param name="page">Page number, starting at 1.</param>
          /// <param name="pageSize">Items per page (1–50).</param>
@@ -295,7 +297,169 @@ public class ClientBookingsController : ClientApiController
             }).ToList()
         });
     }
+    /// <summary>One of the client's own bookings, with its status history. Another client's booking gives 404.</summary>
+    /// <param name="id">The booking id.</param>
+    [HttpGet("{id:guid}")]
+    public async Task<IActionResult> Details(Guid id)
+    {
+        var clientId = CurrentUserId;
+        if (clientId is null) return Unauthorized();
 
+        var b = await Db.Bookings.AsNoTracking()
+            .Where(x => x.Id == id && x.ClientId == clientId)        // not mine = not found
+            .Select(x => new
+            {
+                x.Id,
+                x.Status,
+                x.ScheduledDate,
+                x.InitialPrice,
+                x.FinalPrice,
+                x.PriceReason,
+                x.RejectionReason,
+                x.CreatedAt,
+                Office = new
+                {
+                    x.Office.Id,
+                    x.Office.Name,
+                    x.Office.City,
+                    x.Office.Phone,
+                    HasLogo = x.Office.LogoUrl != null && x.Office.LogoUrl != ""
+                },
+                x.Property,
+                Engineer = x.Engineer == null ? null : new
+                {
+                    x.Engineer.User.FullName,
+                    x.Engineer.Specialty,
+                    x.Engineer.YearsExperience
+                },
+                Payment = x.Payment == null ? null : new { x.Payment.Status, x.Payment.Amount, x.Payment.PaidAt },
+                Report = x.Report != null && x.Report.Status == ReportStatus.Issued
+                    ? new { x.Report.ReportNo, x.Report.OverallScore, x.Report.IssuedAt }
+                    : null,
+                History = x.StatusHistory
+                    .OrderBy(h => h.ChangedAt)
+                    .Select(h => new { h.FromStatus, h.ToStatus, Role = h.ChangedByUser.Role, h.ChangedAt, h.Note })
+                    .ToList()
+            })
+            .FirstOrDefaultAsync();
+
+        if (b is null) return NotFound(new { message = "Booking not found." });
+
+        return Ok(new ClientBookingDetailsDto
+        {
+            Id = b.Id,
+            Status = b.Status.ToString(),
+            Tab = TabOf(b.Status),
+            CanCancel = OpenStatuses.Contains(b.Status),
+            ScheduledDate = b.ScheduledDate,
+            InitialPrice = b.InitialPrice,
+            FinalPrice = b.FinalPrice,
+            PriceReason = b.PriceReason,
+            RejectionReason = b.RejectionReason,
+            CreatedAt = b.CreatedAt,
+            Office = new ClientBookingOfficeDto
+            {
+                Id = b.Office.Id,
+                Name = b.Office.Name,
+                City = b.Office.City,
+                Phone = b.Office.Phone,
+                LogoUrl = b.Office.HasLogo ? $"/api/offices/{b.Office.Id}/logo" : null
+            },
+            Property = new BookingPropertyDto
+            {
+                Type = b.Property.Type.ToString(),
+                AreaM2 = b.Property.AreaM2,
+                Floor = b.Property.Floor,
+                Bedrooms = b.Property.Bedrooms,
+                Bathrooms = b.Property.Bathrooms,
+                BuildingAge = b.Property.BuildingAge,
+                HasParking = b.Property.HasParking,
+                HasElevator = b.Property.HasElevator,
+                Address = b.Property.Address,
+                Lat = b.Property.Lat,
+                Lng = b.Property.Lng
+            },
+            Engineer = b.Engineer is null ? null : new BookingEngineerDto
+            {
+                FullName = b.Engineer.FullName,
+                Specialty = b.Engineer.Specialty,
+                YearsExperience = b.Engineer.YearsExperience
+            },
+            Payment = b.Payment is null ? null : new BookingPaymentDto
+            {
+                Status = b.Payment.Status.ToString(),
+                Amount = b.Payment.Amount,
+                PaidAt = b.Payment.PaidAt
+            },
+            Report = b.Report is null ? null : new BookingReportSummaryDto
+            {
+                ReportNo = b.Report.ReportNo,
+                OverallScore = b.Report.OverallScore,
+                IssuedAt = b.Report.IssuedAt
+            },
+            History = b.History.Select(h => new BookingHistoryItemDto
+            {
+                FromStatus = h.FromStatus?.ToString(),
+                ToStatus = h.ToStatus.ToString(),
+                ChangedBy = h.Role.ToString(),
+                ChangedAt = h.ChangedAt,
+                Note = h.Note
+            }).ToList()
+        });
+    }
+
+    /// <summary>Cancels one of the client's own bookings. Allowed only before payment.</summary>
+    /// <remarks>Error codes: CANNOT_CANCEL. A 409 without a code means someone changed the booking at the same moment.</remarks>
+    /// <param name="id">The booking id.</param>
+    /// <param name="req">Optional reason (up to 500 characters). Send {} if there's no reason.</param>
+    [HttpPost("{id:guid}/cancel")]
+    public async Task<IActionResult> Cancel(Guid id, [FromBody] CancelBookingRequest? req)
+    {
+        var clientId = CurrentUserId;
+        if (clientId is null) return Unauthorized();
+
+        var booking = await Db.Bookings
+            .Include(b => b.Office).ThenInclude(o => o.OwnerUser)
+            .FirstOrDefaultAsync(b => b.Id == id && b.ClientId == clientId);
+        if (booking is null) return NotFound(new { message = "Booking not found." });
+
+        // The client may cancel only before paying (refund rules are not decided yet)
+        if (!OpenStatuses.Contains(booking.Status))
+            return Conflict(new
+            {
+                message = $"This booking can't be cancelled now (it is {booking.Status}).",
+                code = "CANNOT_CANCEL"
+            });
+
+        var reason = string.IsNullOrWhiteSpace(req?.Reason) ? null : req!.Reason!.Trim();
+        BookingWorkflow.Move(Db, booking, BookingStatus.Cancelled, clientId.Value, reason);
+
+        // RowVersion: if the office changed this booking since we loaded it, this throws
+        // DbUpdateConcurrencyException and the global handler returns 409
+        await Db.SaveChangesAsync();
+
+        var emailSent = false;
+        try
+        {
+            await _email.SendAsync(booking.Office.OwnerUser.Email, "إلغاء طلب فحص - تفقّد",
+                $"مرحباً {booking.Office.OwnerUser.FullName}،{Environment.NewLine}" +
+                $"قام العميل بإلغاء طلب الفحص بتاريخ {booking.ScheduledDate:yyyy-MM-dd}." +
+                (reason is null ? "" : $"{Environment.NewLine}السبب: {reason}"));
+            emailSent = true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not email office {OfficeId} about cancelled booking {BookingId}", booking.OfficeId, booking.Id);
+        }
+
+        return Ok(new
+        {
+            id = booking.Id,
+            status = booking.Status.ToString(),
+            emailSent,
+            message = "The booking was cancelled."
+        });
+    }
     /// Takes an exclusive SQL Server lock named after the office and the day.
     /// It is held until the current transaction ends. Returns false if it waited too long.
     private async Task<bool> TryLockSlotAsync(Guid officeId, DateOnly date)
