@@ -49,3 +49,9 @@ public class SaveReportRequest
     /// Only the sections to save (1 to 5). Others stay as they are.
     [MaxLength(5)] public List<SaveReportSectionItem>? Sections { get; set; }
 }
+
+public class UploadReportPhotoForm
+{
+    [Required] public IFormFile File { get; set; } = null!;   // JPG or PNG, up to 5 MB
+    [StringLength(200)] public string? Caption { get; set; }
+}

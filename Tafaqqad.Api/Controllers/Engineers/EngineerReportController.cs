@@ -1,4 +1,6 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.RateLimiting;
+using Tafaqqad.Api.Infrastructure;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Tafaqqad.Api.Data;
 using Tafaqqad.Api.Dtos;
@@ -11,7 +13,12 @@ namespace Tafaqqad.Api.Controllers.Engineers;
 [Route("api/engineer/inspections/{bookingId:guid}/report")]
 public class EngineerReportController : EngineerApiController
 {
-    public EngineerReportController(AppDbContext db) : base(db) { }
+    private const long MaxPhotoBytes = 5 * 1024 * 1024;   // 5 MB
+    private const int MaxPhotosPerSection = 6;
+
+    private readonly IFileStorage _files;
+
+    public EngineerReportController(AppDbContext db, IFileStorage files) : base(db) => _files = files;
 
     /// <summary>The report of one of my inspections (draft or issued).</summary>
     /// <remarks>Error codes: REPORT_NOT_STARTED.</remarks>
@@ -116,6 +123,100 @@ public class EngineerReportController : EngineerApiController
 
         await Db.SaveChangesAsync();
         return Ok(await BuildDtoAsync(report));
+    }
+    /// <summary>Uploads a photo (JPG or PNG, up to 5 MB) to a section that is already rated.</summary>
+    /// <remarks>Error codes: REPORT_NOT_STARTED, REPORT_ISSUED, NOT_IN_PROGRESS, SECTION_NOT_SAVED,
+    /// TOO_MANY_PHOTOS, EMPTY_FILE, FILE_TOO_LARGE, NOT_AN_IMAGE.</remarks>
+    [HttpPost("sections/{sectionTypeId:guid}/photos")]
+    [EnableRateLimiting("photo-upload")]
+    [RequestSizeLimit(MaxPhotoBytes + 64 * 1024)]   // the file + the form fields
+    public async Task<IActionResult> UploadPhoto(Guid bookingId, Guid sectionTypeId, [FromForm] UploadReportPhotoForm form)
+    {
+        var me = await GetMyEngineerAsync();
+        if (me is null) return EngineerInactive();
+
+        var booking = await FindMyBookingAsync(bookingId, me.Id);
+        if (booking is null) return NotFound(new { message = "Inspection not found." });
+
+        var report = await LoadReportAsync(bookingId, track: true);
+        if (report is null)
+            return NotFound(new { message = "The report hasn't been started yet.", code = "REPORT_NOT_STARTED" });
+        if (report.Status == ReportStatus.Issued)
+            return Conflict(new { message = "An issued report can't be changed.", code = "REPORT_ISSUED" });
+        if (booking.Status != BookingStatus.InProgress)
+            return Conflict(new { message = $"The inspection is {booking.Status}.", code = "NOT_IN_PROGRESS" });
+
+        var section = report.Sections.FirstOrDefault(s => s.SectionTypeId == sectionTypeId);
+        if (section is null)
+            return Conflict(new { message = "Rate this section before adding photos.", code = "SECTION_NOT_SAVED" });
+        if (section.Photos.Count >= MaxPhotosPerSection)
+            return Conflict(new { message = $"A section can have up to {MaxPhotosPerSection} photos.", code = "TOO_MANY_PHOTOS" });
+
+        // Check the file itself: size, then the real type from its first bytes
+        if (form.File.Length == 0)
+            return BadRequest(new { message = "The file is empty.", code = "EMPTY_FILE" });
+        if (form.File.Length > MaxPhotoBytes)
+            return BadRequest(new { message = "The photo is larger than 5 MB.", code = "FILE_TOO_LARGE" });
+        if (await FileSignature.DetectImageAsync(form.File) is null)
+            return BadRequest(new { message = "Only JPG or PNG photos are allowed.", code = "NOT_AN_IMAGE" });
+
+        // Private folder per report; we choose the file name, never the user
+        var storedPath = await _files.SaveAsync(form.File, $"reports/{report.Id}");
+
+        var photo = new ReportPhoto
+        {
+            Id = Guid.NewGuid(),
+            ReportSectionId = section.Id,
+            FileUrl = storedPath,                                   // relative path inside Uploads/
+            Caption = string.IsNullOrWhiteSpace(form.Caption) ? null : form.Caption.Trim(),
+            SortOrder = section.Photos.Count == 0 ? 1 : section.Photos.Max(p => p.SortOrder) + 1
+        };
+        Db.ReportPhotos.Add(photo);                                 // explicit Add = INSERT (see B6a fix)
+
+        try
+        {
+            await Db.SaveChangesAsync();
+        }
+        catch
+        {
+            _files.DeleteFile(storedPath);                          // no orphan files on disk
+            throw;
+        }
+
+        return StatusCode(StatusCodes.Status201Created, new ReportPhotoDto
+        {
+            Id = photo.Id,
+            Url = $"/api/report-photos/{photo.Id}",
+            Caption = photo.Caption,
+            SortOrder = photo.SortOrder
+        });
+    }
+
+    /// <summary>Deletes a photo from the draft (the database row and the file).</summary>
+    /// <remarks>Error codes: REPORT_NOT_STARTED, REPORT_ISSUED.</remarks>
+    [HttpDelete("photos/{photoId:guid}")]
+    public async Task<IActionResult> DeletePhoto(Guid bookingId, Guid photoId)
+    {
+        var me = await GetMyEngineerAsync();
+        if (me is null) return EngineerInactive();
+
+        var booking = await FindMyBookingAsync(bookingId, me.Id);
+        if (booking is null) return NotFound(new { message = "Inspection not found." });
+
+        var report = await LoadReportAsync(bookingId, track: true);
+        if (report is null)
+            return NotFound(new { message = "The report hasn't been started yet.", code = "REPORT_NOT_STARTED" });
+        if (report.Status == ReportStatus.Issued)
+            return Conflict(new { message = "An issued report can't be changed.", code = "REPORT_ISSUED" });
+
+        var photo = report.Sections.SelectMany(s => s.Photos).FirstOrDefault(p => p.Id == photoId);
+        if (photo is null) return NotFound(new { message = "Photo not found." });
+
+        Db.ReportPhotos.Remove(photo);
+        await Db.SaveChangesAsync();
+        _files.DeleteFile(photo.FileUrl);                           // only after the row is gone
+
+        return NoContent();
     }
 
     // ---------- helpers ----------
