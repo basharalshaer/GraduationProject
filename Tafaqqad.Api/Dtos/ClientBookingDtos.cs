@@ -88,6 +88,8 @@ public class ClientBookingDetailsDto
     public string Status { get; set; } = string.Empty;
     public string Tab { get; set; } = string.Empty;
     public bool CanCancel { get; set; }
+    public bool CanApprovePrice { get; set; }   // PriceProposed: show "approve price"
+    public bool CanPay { get; set; }            // PriceApproved: show "pay"
     public DateOnly ScheduledDate { get; set; }
     public decimal InitialPrice { get; set; }
     public decimal? FinalPrice { get; set; }
@@ -107,4 +109,11 @@ public class CancelBookingRequest
 {
     [System.ComponentModel.DataAnnotations.StringLength(500)]
     public string? Reason { get; set; }
+}
+
+public class PayBookingRequest
+{
+    /// card (default) or cliq. "test-decline" simulates a declined payment with the fake gateway.
+    [System.ComponentModel.DataAnnotations.StringLength(30)]
+    public string? Method { get; set; }
 }

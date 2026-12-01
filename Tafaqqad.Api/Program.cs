@@ -75,6 +75,7 @@ builder.Services.AddScoped<IOtpService, OtpService>();
 builder.Services.AddScoped<OfficeStatusService>();
 builder.Services.AddSingleton<IAppEmailSender, ConsoleEmailSender>();
 builder.Services.AddSingleton<IFileStorage, LocalFileStorage>();
+builder.Services.AddSingleton<IPaymentGateway, FakePaymentGateway>();   // swap for a real gateway later
 
 builder.Services.AddExceptionHandler<Tafaqqad.Api.Infrastructure.GlobalExceptionHandler>();
 builder.Services.AddProblemDetails();
@@ -142,6 +143,17 @@ builder.Services.AddRateLimiter(options =>
             {
                 PermitLimit = 10,
                 Window = TimeSpan.FromHours(1),
+                QueueLimit = 0
+            }));
+
+    // Report photo uploads: per logged-in engineer
+    options.AddPolicy("photo-upload", http =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            http.User.FindFirst("sub")?.Value ?? ClientIp(http),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 60,
+                Window = TimeSpan.FromMinutes(10),
                 QueueLimit = 0
             }));
 });
