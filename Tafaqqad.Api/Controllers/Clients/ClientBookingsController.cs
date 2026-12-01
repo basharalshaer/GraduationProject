@@ -460,18 +460,7 @@ public class ClientBookingsController : ClientApiController
             message = "The booking was cancelled."
         });
     }
-    /// Takes an exclusive SQL Server lock named after the office and the day.
-    /// It is held until the current transaction ends. Returns false if it waited too long.
-    private async Task<bool> TryLockSlotAsync(Guid officeId, DateOnly date)
-    {
-        var resource = $"booking-slot:{officeId}:{date:yyyy-MM-dd}";
-
-        var result = (await Db.Database.SqlQuery<int>($@"
-            DECLARE @result int;
-            EXEC @result = sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive',
-                                         @LockOwner = 'Transaction', @LockTimeout = {SlotLockTimeoutMs};
-            SELECT @result AS [Value];").ToListAsync()).Single();
-
-        return result >= 0;   // 0 = granted at once, 1 = granted after waiting, negative = timeout or error
-    }
+    /// One lock per office + day, so two clients can't take the last place together.
+    private Task<bool> TryLockSlotAsync(Guid officeId, DateOnly date) =>
+        SqlLocks.TryAcquireAsync(Db, $"booking-slot:{officeId}:{date:yyyy-MM-dd}", SlotLockTimeoutMs);  
 }

@@ -2,7 +2,10 @@
 using Microsoft.EntityFrameworkCore;
 using Tafaqqad.Api.Data;
 using Tafaqqad.Api.Dtos;
+using Tafaqqad.Api.Infrastructure;
+using Tafaqqad.Api.Models.Entities;
 using Tafaqqad.Api.Models.Enums;
+using Tafaqqad.Api.Services;
 
 namespace Tafaqqad.Api.Controllers.Offices;
 
@@ -26,7 +29,15 @@ public class OfficeOrdersController : OfficeApiController
     private static string TabOf(BookingStatus status) =>
         Tabs.First(t => t.Statuses.Contains(status)).Key;
 
-    public OfficeOrdersController(AppDbContext db) : base(db) { }
+    private readonly IAppEmailSender _email;
+    private readonly ILogger<OfficeOrdersController> _logger;
+
+    public OfficeOrdersController(AppDbContext db, IAppEmailSender email,
+        ILogger<OfficeOrdersController> logger) : base(db)
+    {
+        _email = email;
+        _logger = logger;
+    }
 
     /// <summary>The office's bookings with counts per tab. Optional filter by day.</summary>
     /// <param name="tab">all (default), new, awaiting-client, upcoming, in-progress, completed or closed.</param>
@@ -256,5 +267,186 @@ public class OfficeOrdersController : OfficeApiController
             .ToListAsync();
 
         return Ok(new AvailableEngineersResponse { Date = day, Items = items });
+    }
+
+    /// <summary>Accepts a booking: assigns one of the office's engineers and sets the final price.</summary>
+    /// <remarks>
+    /// Moves the booking to PriceProposed; the client then approves or declines the price.
+    /// Error codes: NOT_AWAITING_DECISION, BOOKING_DATE_PASSED, PRICE_REASON_REQUIRED,
+    /// ENGINEER_NOT_FOUND, ENGINEER_INACTIVE, ENGINEER_BUSY, ENGINEER_BUSY_TRY_AGAIN.
+    /// </remarks>
+    /// <param name="id">The booking id.</param>
+    [HttpPost("{id:guid}/accept")]
+    public async Task<IActionResult> Accept(Guid id, AcceptOrderRequest req)
+    {
+        var office = await GetMyOfficeAsync(track: false);
+        if (office is null) return NotFound(new { message = "No office is linked to this account." });
+        if (office.Status == OfficeStatus.Suspended)
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "This office is suspended. Please contact support." });
+
+        var actorId = CurrentUserId!.Value;
+
+        var booking = await Db.Bookings
+            .Include(b => b.Client)
+            .FirstOrDefaultAsync(b => b.Id == id && b.OfficeId == office.Id);
+        if (booking is null) return NotFound(new { message = "Booking not found." });
+
+        if (!DecisionStatuses.Contains(booking.Status)
+            || !BookingWorkflow.CanMove(booking.Status, BookingStatus.PriceProposed))
+            return Conflict(new
+            {
+                message = $"This booking is no longer waiting for a decision (it is {booking.Status}).",
+                code = "NOT_AWAITING_DECISION"
+            });
+
+        if (booking.ScheduledDate < JordanClock.Today)
+            return Conflict(new { message = "The booking date has already passed.", code = "BOOKING_DATE_PASSED" });
+
+        // A price different from the list price must be explained to the client
+        var finalPrice = Math.Round(req.FinalPrice, 2);
+        var priceReason = string.IsNullOrWhiteSpace(req.PriceReason) ? null : req.PriceReason.Trim();
+        if (finalPrice != booking.InitialPrice && priceReason is null)
+            return BadRequest(new
+            {
+                message = "Explain to the client why the price differs from the list price.",
+                code = "PRICE_REASON_REQUIRED"
+            });
+
+        // The engineer must be ours and able to work
+        var engineer = await Db.Engineers
+            .Include(e => e.User)
+            .FirstOrDefaultAsync(e => e.Id == req.EngineerId!.Value && e.OfficeId == office.Id);
+        if (engineer is null)
+            return BadRequest(new { message = "This engineer is not in your office.", code = "ENGINEER_NOT_FOUND" });
+        if (engineer.Status != EngineerStatus.Active || engineer.User.Status != UserStatus.Active)
+            return BadRequest(new { message = "This engineer can't take inspections right now.", code = "ENGINEER_INACTIVE" });
+
+        await using (var tx = await Db.Database.BeginTransactionAsync())
+        {
+            // One assignment at a time per engineer + day
+            var lockName = $"engineer-day:{engineer.Id}:{booking.ScheduledDate:yyyy-MM-dd}";
+            if (!await SqlLocks.TryAcquireAsync(Db, lockName))
+                return Conflict(new { message = "Please try again in a moment.", code = "ENGINEER_BUSY_TRY_AGAIN" });
+
+            var busy = await Db.Bookings.AnyAsync(o => o.EngineerId == engineer.Id
+                && o.ScheduledDate == booking.ScheduledDate && o.Id != booking.Id
+                && o.Status != BookingStatus.Rejected && o.Status != BookingStatus.Cancelled);
+            if (busy)
+                return Conflict(new { message = "This engineer already has an inspection on that day.", code = "ENGINEER_BUSY" });
+
+            booking.EngineerId = engineer.Id;
+            booking.FinalPrice = finalPrice;
+            booking.PriceReason = priceReason;
+            BookingWorkflow.Move(Db, booking, BookingStatus.PriceProposed, actorId, priceReason);
+
+            Db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actorId,
+                OfficeId = office.Id,
+                Action = "BookingAccepted",
+                OldValue = $"{booking.InitialPrice:0.##} JOD",
+                NewValue = $"{booking.ScheduledDate:yyyy-MM-dd}: {engineer.User.FullName}, {finalPrice:0.##} JOD",
+                CreatedAt = DateTime.UtcNow
+            });
+
+            // RowVersion: if the client cancelled meanwhile, this throws and the handler returns 409
+            await Db.SaveChangesAsync();
+            await tx.CommitAsync();
+        }
+
+        var emailSent = false;
+        try
+        {
+            await _email.SendAsync(booking.Client.Email, "تم قبول طلب الفحص - تفقّد",
+                $"مرحباً {booking.Client.FullName}،{Environment.NewLine}" +
+                $"وافق {office.Name} على طلب الفحص بتاريخ {booking.ScheduledDate:yyyy-MM-dd}.{Environment.NewLine}" +
+                $"المهندس: {engineer.User.FullName}{Environment.NewLine}" +
+                $"السعر النهائي: {finalPrice:0.##} دينار" +
+                (priceReason is null ? "" : $"{Environment.NewLine}سبب تعديل السعر: {priceReason}") +
+                $"{Environment.NewLine}يرجى الدخول للموافقة على السعر وإتمام الدفع.");
+            emailSent = true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not email client about accepted booking {BookingId}", booking.Id);
+        }
+
+        return Ok(new
+        {
+            id = booking.Id,
+            status = booking.Status.ToString(),
+            engineerName = engineer.User.FullName,
+            finalPrice,
+            emailSent,
+            message = "Accepted. The client will be asked to approve the price."
+        });
+    }
+
+    /// <summary>Rejects a booking with a reason the client will see. The day's place is freed.</summary>
+    /// <remarks>Error codes: NOT_AWAITING_DECISION.</remarks>
+    /// <param name="id">The booking id.</param>
+    [HttpPost("{id:guid}/reject")]
+    public async Task<IActionResult> Reject(Guid id, RejectOrderRequest req)
+    {
+        var office = await GetMyOfficeAsync(track: false);
+        if (office is null) return NotFound(new { message = "No office is linked to this account." });
+        if (office.Status == OfficeStatus.Suspended)
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "This office is suspended. Please contact support." });
+
+        var actorId = CurrentUserId!.Value;
+
+        var booking = await Db.Bookings
+            .Include(b => b.Client)
+            .FirstOrDefaultAsync(b => b.Id == id && b.OfficeId == office.Id);
+        if (booking is null) return NotFound(new { message = "Booking not found." });
+
+        if (!DecisionStatuses.Contains(booking.Status)
+            || !BookingWorkflow.CanMove(booking.Status, BookingStatus.Rejected))
+            return Conflict(new
+            {
+                message = $"This booking is no longer waiting for a decision (it is {booking.Status}).",
+                code = "NOT_AWAITING_DECISION"
+            });
+
+        var reason = req.Reason.Trim();
+        booking.RejectionReason = reason;
+        BookingWorkflow.Move(Db, booking, BookingStatus.Rejected, actorId, reason);
+
+        Db.AuditLogs.Add(new AuditLog
+        {
+            Id = Guid.NewGuid(),
+            ActorUserId = actorId,
+            OfficeId = office.Id,
+            Action = "BookingRejected",
+            OldValue = $"{booking.ScheduledDate:yyyy-MM-dd}",
+            NewValue = reason,
+            CreatedAt = DateTime.UtcNow
+        });
+
+        await Db.SaveChangesAsync();
+
+        var emailSent = false;
+        try
+        {
+            await _email.SendAsync(booking.Client.Email, "تعذّر قبول طلب الفحص - تفقّد",
+                $"مرحباً {booking.Client.FullName}،{Environment.NewLine}" +
+                $"نعتذر، لم يتمكن {office.Name} من قبول طلب الفحص بتاريخ {booking.ScheduledDate:yyyy-MM-dd}.{Environment.NewLine}" +
+                $"السبب: {reason}{Environment.NewLine}" +
+                "يمكنك اختيار مكتب آخر أو موعد آخر من المنصة.");
+            emailSent = true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not email client about rejected booking {BookingId}", booking.Id);
+        }
+
+        return Ok(new
+        {
+            id = booking.Id,
+            status = booking.Status.ToString(),
+            emailSent,
+            message = "The booking was rejected and the client was told why."
+        });
     }
 }

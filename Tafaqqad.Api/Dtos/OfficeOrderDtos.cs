@@ -79,3 +79,24 @@ public class AvailableEngineersResponse
     public DateOnly Date { get; set; }
     public List<AvailableEngineerDto> Items { get; set; } = new();
 }
+
+public class AcceptOrderRequest
+{
+    /// Engineer.Id from GET api/office/orders/{id}/available-engineers
+    [System.ComponentModel.DataAnnotations.Required]
+    public Guid? EngineerId { get; set; }
+
+    [System.ComponentModel.DataAnnotations.Range(typeof(decimal), "1", "10000")]
+    public decimal FinalPrice { get; set; }
+
+    /// Required when FinalPrice differs from the booking's initial (list) price.
+    [System.ComponentModel.DataAnnotations.StringLength(500)]
+    public string? PriceReason { get; set; }
+}
+
+public class RejectOrderRequest
+{
+    [System.ComponentModel.DataAnnotations.Required]
+    [System.ComponentModel.DataAnnotations.StringLength(500, MinimumLength = 5)]
+    public string Reason { get; set; } = string.Empty;
+}
