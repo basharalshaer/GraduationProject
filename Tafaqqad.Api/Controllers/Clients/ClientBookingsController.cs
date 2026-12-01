@@ -351,6 +351,8 @@ public class ClientBookingsController : ClientApiController
             Status = b.Status.ToString(),
             Tab = TabOf(b.Status),
             CanCancel = OpenStatuses.Contains(b.Status),
+            CanApprovePrice = b.Status == BookingStatus.PriceProposed,
+            CanPay = b.Status == BookingStatus.PriceApproved,
             ScheduledDate = b.ScheduledDate,
             InitialPrice = b.InitialPrice,
             FinalPrice = b.FinalPrice,
@@ -458,6 +460,61 @@ public class ClientBookingsController : ClientApiController
             status = booking.Status.ToString(),
             emailSent,
             message = "The booking was cancelled."
+        });
+    }
+    /// <summary>The client accepts the final price set by the office. The next step is payment.</summary>
+    /// <remarks>
+    /// To decline the price, cancel the booking with a reason (POST {id}/cancel).
+    /// Error codes: NOT_AWAITING_APPROVAL, BOOKING_DATE_PASSED.
+    /// </remarks>
+    /// <param name="id">The booking id.</param>
+    [HttpPost("{id:guid}/approve-price")]
+    public async Task<IActionResult> ApprovePrice(Guid id)
+    {
+        var clientId = CurrentUserId;
+        if (clientId is null) return Unauthorized();
+
+        var booking = await Db.Bookings
+            .Include(b => b.Office).ThenInclude(o => o.OwnerUser)
+            .FirstOrDefaultAsync(b => b.Id == id && b.ClientId == clientId);
+        if (booking is null) return NotFound(new { message = "Booking not found." });
+
+        if (booking.Status != BookingStatus.PriceProposed)
+            return Conflict(new
+            {
+                message = $"There is no price waiting for your approval (the booking is {booking.Status}).",
+                code = "NOT_AWAITING_APPROVAL"
+            });
+
+        if (booking.ScheduledDate < JordanClock.Today)
+            return Conflict(new { message = "The booking date has already passed.", code = "BOOKING_DATE_PASSED" });
+
+        BookingWorkflow.Move(Db, booking, BookingStatus.PriceApproved, clientId.Value);
+
+        // RowVersion: if the office changed the booking meanwhile, this returns 409
+        await Db.SaveChangesAsync();
+
+        var emailSent = false;
+        try
+        {
+            await _email.SendAsync(booking.Office.OwnerUser.Email, "وافق العميل على السعر - تفقّد",
+                $"مرحباً {booking.Office.OwnerUser.FullName}،{Environment.NewLine}" +
+                $"وافق العميل على السعر النهائي ({booking.FinalPrice:0.##} دينار) لطلب الفحص بتاريخ {booking.ScheduledDate:yyyy-MM-dd}.{Environment.NewLine}" +
+                "الطلب الآن بانتظار الدفع.");
+            emailSent = true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not email office about approved price for booking {BookingId}", booking.Id);
+        }
+
+        return Ok(new
+        {
+            id = booking.Id,
+            status = booking.Status.ToString(),
+            finalPrice = booking.FinalPrice,
+            emailSent,
+            message = "Price approved. Please complete the payment."
         });
     }
     /// One lock per office + day, so two clients can't take the last place together.

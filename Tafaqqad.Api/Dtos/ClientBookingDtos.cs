@@ -88,6 +88,8 @@ public class ClientBookingDetailsDto
     public string Status { get; set; } = string.Empty;
     public string Tab { get; set; } = string.Empty;
     public bool CanCancel { get; set; }
+    public bool CanApprovePrice { get; set; }   // PriceProposed: show "approve price"
+    public bool CanPay { get; set; }            // PriceApproved: show "pay"
     public DateOnly ScheduledDate { get; set; }
     public decimal InitialPrice { get; set; }
     public decimal? FinalPrice { get; set; }
