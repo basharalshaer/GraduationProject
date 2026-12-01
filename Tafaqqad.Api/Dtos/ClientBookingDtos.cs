@@ -110,3 +110,10 @@ public class CancelBookingRequest
     [System.ComponentModel.DataAnnotations.StringLength(500)]
     public string? Reason { get; set; }
 }
+
+public class PayBookingRequest
+{
+    /// card (default) or cliq. "test-decline" simulates a declined payment with the fake gateway.
+    [System.ComponentModel.DataAnnotations.StringLength(30)]
+    public string? Method { get; set; }
+}

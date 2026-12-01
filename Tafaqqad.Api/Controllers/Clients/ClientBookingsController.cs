@@ -39,12 +39,14 @@ public class ClientBookingsController : ClientApiController
         Tabs.First(t => t.Statuses.Contains(status)).Key;
 
     private readonly IAppEmailSender _email;
+    private readonly IPaymentGateway _payments;
     private readonly ILogger<ClientBookingsController> _logger;
 
     public ClientBookingsController(AppDbContext db, IAppEmailSender email,
-        ILogger<ClientBookingsController> logger) : base(db)
+        IPaymentGateway payments, ILogger<ClientBookingsController> logger) : base(db)
     {
         _email = email;
+        _payments = payments;
         _logger = logger;
     }
 
@@ -516,6 +518,123 @@ public class ClientBookingsController : ClientApiController
             emailSent,
             message = "Price approved. Please complete the payment."
         });
+    }
+    /// <summary>Pays the approved final price (simulated gateway). The booking becomes Paid.</summary>
+    /// <remarks>
+    /// Paying twice is impossible: one lock per booking, and the booking is re-read after the lock.
+    /// Error codes: NOT_AWAITING_PAYMENT, ALREADY_PAID, BOOKING_DATE_PASSED, PAYMENT_IN_PROGRESS,
+    /// PAYMENT_DECLINED (402).
+    /// </remarks>
+    /// <param name="id">The booking id.</param>
+    /// <param name="req">Optional: { "method": "card" }. Send {} for the default.</param>
+    [HttpPost("{id:guid}/pay")]
+    public async Task<IActionResult> Pay(Guid id, [FromBody] PayBookingRequest? req)
+    {
+        var clientId = CurrentUserId;
+        if (clientId is null) return Unauthorized();
+
+        if (!await Db.Bookings.AnyAsync(b => b.Id == id && b.ClientId == clientId))
+            return NotFound(new { message = "Booking not found." });
+
+        var method = string.IsNullOrWhiteSpace(req?.Method) ? "card" : req!.Method!.Trim().ToLowerInvariant();
+
+        Booking booking;
+        Payment payment;
+
+        await using (var tx = await Db.Database.BeginTransactionAsync())
+        {
+            // One payment attempt at a time per booking
+            if (!await SqlLocks.TryAcquireAsync(Db, $"booking-pay:{id}"))
+                return Conflict(new { message = "A payment for this booking is already in progress.", code = "PAYMENT_IN_PROGRESS" });
+
+            // Read AFTER taking the lock, so a payment that just finished is visible
+            booking = await Db.Bookings
+                .Include(b => b.Payment)
+                .Include(b => b.Property)
+                .Include(b => b.Office).ThenInclude(o => o.OwnerUser)
+                .Include(b => b.Engineer).ThenInclude(e => e!.User)
+                .FirstAsync(b => b.Id == id && b.ClientId == clientId);
+
+            if (booking.Payment?.Status == PaymentStatus.Paid)
+                return Conflict(new { message = "This booking is already paid.", code = "ALREADY_PAID" });
+
+            if (booking.Status != BookingStatus.PriceApproved || booking.FinalPrice is null)
+                return Conflict(new
+                {
+                    message = $"This booking is not waiting for payment (it is {booking.Status}).",
+                    code = "NOT_AWAITING_PAYMENT"
+                });
+
+            if (booking.ScheduledDate < JordanClock.Today)
+                return Conflict(new { message = "The booking date has already passed.", code = "BOOKING_DATE_PASSED" });
+
+            var amount = booking.FinalPrice.Value;
+
+            // The booking id is the idempotency key: a retry can never charge twice
+            var result = await _payments.ChargeAsync(booking.Id, amount, method);
+            if (!result.Success)
+                return StatusCode(StatusCodes.Status402PaymentRequired, new
+                {
+                    message = "The payment was declined. Please try again or use another method.",
+                    code = "PAYMENT_DECLINED"
+                });
+
+            var now = DateTime.UtcNow;
+            payment = booking.Payment ?? new Payment { Id = Guid.NewGuid(), BookingId = booking.Id };
+            payment.Amount = amount;
+            payment.Status = PaymentStatus.Paid;
+            payment.PaidAt = now;
+            payment.ProviderRef = result.Reference;
+            if (booking.Payment is null) Db.Payments.Add(payment);
+
+            BookingWorkflow.Move(Db, booking, BookingStatus.Paid, clientId.Value, $"Paid {amount:0.##} JOD by {method}");
+
+            await Db.SaveChangesAsync();
+            await tx.CommitAsync();
+        }
+
+        // Tell the office and the assigned engineer (after saving; failures don't undo the payment)
+        var officeEmailSent = await TrySendAsync(booking.Office.OwnerUser.Email, "تم دفع طلب فحص - تفقّد",
+            $"مرحباً {booking.Office.OwnerUser.FullName}،{Environment.NewLine}" +
+            $"تم دفع {payment.Amount:0.##} دينار لطلب الفحص بتاريخ {booking.ScheduledDate:yyyy-MM-dd}.{Environment.NewLine}" +
+            $"المهندس المكلّف: {booking.Engineer?.User.FullName}.");
+
+        var engineerEmailSent = booking.Engineer is not null && await TrySendAsync(booking.Engineer.User.Email,
+            "فحص جديد مؤكّد - تفقّد",
+            $"مرحباً {booking.Engineer.User.FullName}،{Environment.NewLine}" +
+            $"لديك فحص مؤكّد بتاريخ {booking.ScheduledDate:yyyy-MM-dd}.{Environment.NewLine}" +
+            $"نوع العقار: {booking.Property.Type}، العنوان: {booking.Property.Address}.{Environment.NewLine}" +
+            "التفاصيل في صفحة فحوصاتي.");
+
+        return Ok(new
+        {
+            id = booking.Id,
+            status = booking.Status.ToString(),
+            payment = new
+            {
+                status = payment.Status.ToString(),
+                amount = payment.Amount,
+                paidAt = payment.PaidAt,
+                reference = payment.ProviderRef
+            },
+            officeEmailSent,
+            engineerEmailSent,
+            message = "Payment received. Your inspection is confirmed."
+        });
+    }
+
+    private async Task<bool> TrySendAsync(string to, string subject, string body)
+    {
+        try
+        {
+            await _email.SendAsync(to, subject, body);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not send email '{Subject}' to {To}", subject, to);
+            return false;
+        }
     }
     /// One lock per office + day, so two clients can't take the last place together.
     private Task<bool> TryLockSlotAsync(Guid officeId, DateOnly date) =>

@@ -1,4 +1,5 @@
-﻿using Tafaqqad.Api.Models.Enums;
+﻿using System.ComponentModel.DataAnnotations;
+using Tafaqqad.Api.Models.Enums;
 
 namespace Tafaqqad.Api.Models.Entities;
 
@@ -13,4 +14,8 @@ public class Payment
     public PaymentStatus Status { get; set; } = PaymentStatus.Pending;
     public DateTime? PaidAt { get; set; }
     public DateTime? ReleasedAt { get; set; }    // set after the report is delivered
+
+    /// The payment provider's transaction reference (for reconciliation and refunds).
+    [MaxLength(100)]
+    public string? ProviderRef { get; set; }
 }
