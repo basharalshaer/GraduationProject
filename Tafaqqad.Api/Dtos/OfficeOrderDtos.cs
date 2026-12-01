@@ -1,0 +1,81 @@
+﻿namespace Tafaqqad.Api.Dtos;
+
+public class OfficeOrderListItemDto
+{
+    public Guid Id { get; set; }
+    public string Status { get; set; } = string.Empty;
+    public string Tab { get; set; } = string.Empty;          // new, awaiting-client, upcoming, in-progress, completed, closed
+    public bool NeedsDecision { get; set; }                   // the office must accept or reject
+    public DateOnly ScheduledDate { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public decimal InitialPrice { get; set; }
+    public decimal? FinalPrice { get; set; }
+    public string ClientName { get; set; } = string.Empty;
+    public string PropertyType { get; set; } = string.Empty;
+    public decimal AreaM2 { get; set; }
+    public string Address { get; set; } = string.Empty;
+    public string? EngineerName { get; set; }
+}
+
+public class OfficeOrderListResponse : PagedResult<OfficeOrderListItemDto>
+{
+    public Dictionary<string, int> Counts { get; set; } = new();
+}
+
+public class OfficeOrderClientDto
+{
+    public string FullName { get; set; } = string.Empty;
+    public string? Phone { get; set; }
+}
+
+public class OfficeOrderEngineerDto
+{
+    public Guid Id { get; set; }                              // Engineer.Id (not the user id)
+    public string FullName { get; set; } = string.Empty;
+    public string Specialty { get; set; } = string.Empty;
+    public int YearsExperience { get; set; }
+}
+
+public class OfficeOrderReportDto
+{
+    public string ReportNo { get; set; } = string.Empty;
+    public string Status { get; set; } = string.Empty;        // Draft or Issued
+    public int? OverallScore { get; set; }
+    public DateTime? IssuedAt { get; set; }
+}
+
+public class OfficeOrderDetailsDto
+{
+    public Guid Id { get; set; }
+    public string Status { get; set; } = string.Empty;
+    public string Tab { get; set; } = string.Empty;
+    public bool NeedsDecision { get; set; }
+    public DateOnly ScheduledDate { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public decimal InitialPrice { get; set; }
+    public decimal? FinalPrice { get; set; }
+    public string? PriceReason { get; set; }
+    public string? RejectionReason { get; set; }
+
+    public OfficeOrderClientDto Client { get; set; } = new();
+    public BookingPropertyDto Property { get; set; } = new();
+    public OfficeOrderEngineerDto? Engineer { get; set; }
+    public BookingPaymentDto? Payment { get; set; }
+    public OfficeOrderReportDto? Report { get; set; }
+    public List<BookingHistoryItemDto> History { get; set; } = new();
+}
+
+public class AvailableEngineerDto
+{
+    public Guid Id { get; set; }                              // send this as engineerId when accepting
+    public string FullName { get; set; } = string.Empty;
+    public string Specialty { get; set; } = string.Empty;
+    public int YearsExperience { get; set; }
+    public bool IsAvailable { get; set; }                     // false = busy with another inspection that day
+}
+
+public class AvailableEngineersResponse
+{
+    public DateOnly Date { get; set; }
+    public List<AvailableEngineerDto> Items { get; set; } = new();
+}
