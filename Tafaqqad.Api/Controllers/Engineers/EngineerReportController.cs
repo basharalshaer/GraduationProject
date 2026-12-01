@@ -1,0 +1,315 @@
+﻿using Microsoft.AspNetCore.RateLimiting;
+using Tafaqqad.Api.Infrastructure;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Tafaqqad.Api.Data;
+using Tafaqqad.Api.Dtos;
+using Tafaqqad.Api.Models.Entities;
+using Tafaqqad.Api.Models.Enums;
+using Tafaqqad.Api.Services;
+
+namespace Tafaqqad.Api.Controllers.Engineers;
+
+[Route("api/engineer/inspections/{bookingId:guid}/report")]
+public class EngineerReportController : EngineerApiController
+{
+    private const long MaxPhotoBytes = 5 * 1024 * 1024;   // 5 MB
+    private const int MaxPhotosPerSection = 6;
+
+    private readonly IFileStorage _files;
+
+    public EngineerReportController(AppDbContext db, IFileStorage files) : base(db) => _files = files;
+
+    /// <summary>The report of one of my inspections (draft or issued).</summary>
+    /// <remarks>Error codes: REPORT_NOT_STARTED.</remarks>
+    [HttpGet]
+    public async Task<IActionResult> Get(Guid bookingId)
+    {
+        var me = await GetMyEngineerAsync();
+        if (me is null) return EngineerInactive();
+
+        var booking = await FindMyBookingAsync(bookingId, me.Id);
+        if (booking is null) return NotFound(new { message = "Inspection not found." });
+
+        var report = await LoadReportAsync(bookingId, track: false);
+        if (report is null)
+            return NotFound(new { message = "The report hasn't been started yet.", code = "REPORT_NOT_STARTED" });
+
+        return Ok(await BuildDtoAsync(report));
+    }
+
+    /// <summary>Starts the draft report. Calling it again returns the same draft.</summary>
+    /// <remarks>Error codes: NOT_IN_PROGRESS.</remarks>
+    [HttpPost]
+    public async Task<IActionResult> Create(Guid bookingId)
+    {
+        var me = await GetMyEngineerAsync();
+        if (me is null) return EngineerInactive();
+
+        var booking = await FindMyBookingAsync(bookingId, me.Id);
+        if (booking is null) return NotFound(new { message = "Inspection not found." });
+
+        var existing = await LoadReportAsync(bookingId, track: false);
+        if (existing is not null) return Ok(await BuildDtoAsync(existing));
+
+        if (booking.Status != BookingStatus.InProgress)
+            return Conflict(new
+            {
+                message = $"Start the inspection first (it is {booking.Status}).",
+                code = "NOT_IN_PROGRESS"
+            });
+
+        var report = await CreateDraftAsync(bookingId, me.Id);
+        return StatusCode(StatusCodes.Status201Created, await BuildDtoAsync(report));
+    }
+
+    /// <summary>Saves the summary and/or some sections of the draft (rating + notes). Safe for autosave.</summary>
+    /// <remarks>Error codes: REPORT_NOT_STARTED, REPORT_ISSUED, NOT_IN_PROGRESS, UNKNOWN_SECTION, INVALID_RATING, DUPLICATE_SECTION.</remarks>
+    [HttpPut]
+    public async Task<IActionResult> Save(Guid bookingId, SaveReportRequest req)
+    {
+        var me = await GetMyEngineerAsync();
+        if (me is null) return EngineerInactive();
+
+        var booking = await FindMyBookingAsync(bookingId, me.Id);
+        if (booking is null) return NotFound(new { message = "Inspection not found." });
+
+        var report = await LoadReportAsync(bookingId, track: true);
+        if (report is null)
+            return NotFound(new { message = "The report hasn't been started yet.", code = "REPORT_NOT_STARTED" });
+        if (report.Status == ReportStatus.Issued)
+            return Conflict(new { message = "An issued report can't be changed.", code = "REPORT_ISSUED" });
+        if (booking.Status != BookingStatus.InProgress)
+            return Conflict(new { message = $"The inspection is {booking.Status}.", code = "NOT_IN_PROGRESS" });
+
+        // 1) Validate everything before changing anything
+        var types = await Db.SectionTypes.AsNoTracking().ToDictionaryAsync(t => t.Id);
+        var parsed = new List<(Guid TypeId, SectionRating Rating, string? Notes)>();
+        var seen = new HashSet<Guid>();
+
+        foreach (var item in req.Sections ?? new List<SaveReportSectionItem>())
+        {
+            var typeId = item.SectionTypeId!.Value;
+            if (!types.ContainsKey(typeId))
+                return BadRequest(new { message = $"Unknown section '{typeId}'.", code = "UNKNOWN_SECTION" });
+            if (!seen.Add(typeId))
+                return BadRequest(new { message = "A section appears twice.", code = "DUPLICATE_SECTION" });
+            if (!Enum.TryParse<SectionRating>(item.Rating, ignoreCase: true, out var rating) || !Enum.IsDefined(rating))
+                return BadRequest(new
+                {
+                    message = $"Unknown rating '{item.Rating}'. Use Ok, NeedsMaintenance or Bad.",
+                    code = "INVALID_RATING"
+                });
+
+            parsed.Add((typeId, rating, string.IsNullOrWhiteSpace(item.Notes) ? null : item.Notes.Trim()));
+        }
+
+        // 2) Upsert the sections
+        foreach (var (typeId, rating, notes) in parsed)
+        {
+            var section = report.Sections.FirstOrDefault(s => s.SectionTypeId == typeId);
+            if (section is null)
+            {
+                section = new ReportSection { Id = Guid.NewGuid(), ReportId = report.Id, SectionTypeId = typeId };
+                Db.ReportSections.Add(section);   // explicit Add = INSERT (a set Id via the collection is treated as an existing row)
+            }
+            section.Rating = rating;
+            section.Notes = notes;
+        }
+
+        // 3) The summary changes only when it's sent
+        if (req.Summary is not null)
+            report.Summary = string.IsNullOrWhiteSpace(req.Summary) ? null : req.Summary.Trim();
+
+        await Db.SaveChangesAsync();
+        return Ok(await BuildDtoAsync(report));
+    }
+    /// <summary>Uploads a photo (JPG or PNG, up to 5 MB) to a section that is already rated.</summary>
+    /// <remarks>Error codes: REPORT_NOT_STARTED, REPORT_ISSUED, NOT_IN_PROGRESS, SECTION_NOT_SAVED,
+    /// TOO_MANY_PHOTOS, EMPTY_FILE, FILE_TOO_LARGE, NOT_AN_IMAGE.</remarks>
+    [HttpPost("sections/{sectionTypeId:guid}/photos")]
+    [EnableRateLimiting("photo-upload")]
+    [RequestSizeLimit(MaxPhotoBytes + 64 * 1024)]   // the file + the form fields
+    public async Task<IActionResult> UploadPhoto(Guid bookingId, Guid sectionTypeId, [FromForm] UploadReportPhotoForm form)
+    {
+        var me = await GetMyEngineerAsync();
+        if (me is null) return EngineerInactive();
+
+        var booking = await FindMyBookingAsync(bookingId, me.Id);
+        if (booking is null) return NotFound(new { message = "Inspection not found." });
+
+        var report = await LoadReportAsync(bookingId, track: true);
+        if (report is null)
+            return NotFound(new { message = "The report hasn't been started yet.", code = "REPORT_NOT_STARTED" });
+        if (report.Status == ReportStatus.Issued)
+            return Conflict(new { message = "An issued report can't be changed.", code = "REPORT_ISSUED" });
+        if (booking.Status != BookingStatus.InProgress)
+            return Conflict(new { message = $"The inspection is {booking.Status}.", code = "NOT_IN_PROGRESS" });
+
+        var section = report.Sections.FirstOrDefault(s => s.SectionTypeId == sectionTypeId);
+        if (section is null)
+            return Conflict(new { message = "Rate this section before adding photos.", code = "SECTION_NOT_SAVED" });
+        if (section.Photos.Count >= MaxPhotosPerSection)
+            return Conflict(new { message = $"A section can have up to {MaxPhotosPerSection} photos.", code = "TOO_MANY_PHOTOS" });
+
+        // Check the file itself: size, then the real type from its first bytes
+        if (form.File.Length == 0)
+            return BadRequest(new { message = "The file is empty.", code = "EMPTY_FILE" });
+        if (form.File.Length > MaxPhotoBytes)
+            return BadRequest(new { message = "The photo is larger than 5 MB.", code = "FILE_TOO_LARGE" });
+        if (await FileSignature.DetectImageAsync(form.File) is null)
+            return BadRequest(new { message = "Only JPG or PNG photos are allowed.", code = "NOT_AN_IMAGE" });
+
+        // Private folder per report; we choose the file name, never the user
+        var storedPath = await _files.SaveAsync(form.File, $"reports/{report.Id}");
+
+        var photo = new ReportPhoto
+        {
+            Id = Guid.NewGuid(),
+            ReportSectionId = section.Id,
+            FileUrl = storedPath,                                   // relative path inside Uploads/
+            Caption = string.IsNullOrWhiteSpace(form.Caption) ? null : form.Caption.Trim(),
+            SortOrder = section.Photos.Count == 0 ? 1 : section.Photos.Max(p => p.SortOrder) + 1
+        };
+        Db.ReportPhotos.Add(photo);                                 // explicit Add = INSERT (see B6a fix)
+
+        try
+        {
+            await Db.SaveChangesAsync();
+        }
+        catch
+        {
+            _files.DeleteFile(storedPath);                          // no orphan files on disk
+            throw;
+        }
+
+        return StatusCode(StatusCodes.Status201Created, new ReportPhotoDto
+        {
+            Id = photo.Id,
+            Url = $"/api/report-photos/{photo.Id}",
+            Caption = photo.Caption,
+            SortOrder = photo.SortOrder
+        });
+    }
+
+    /// <summary>Deletes a photo from the draft (the database row and the file).</summary>
+    /// <remarks>Error codes: REPORT_NOT_STARTED, REPORT_ISSUED.</remarks>
+    [HttpDelete("photos/{photoId:guid}")]
+    public async Task<IActionResult> DeletePhoto(Guid bookingId, Guid photoId)
+    {
+        var me = await GetMyEngineerAsync();
+        if (me is null) return EngineerInactive();
+
+        var booking = await FindMyBookingAsync(bookingId, me.Id);
+        if (booking is null) return NotFound(new { message = "Inspection not found." });
+
+        var report = await LoadReportAsync(bookingId, track: true);
+        if (report is null)
+            return NotFound(new { message = "The report hasn't been started yet.", code = "REPORT_NOT_STARTED" });
+        if (report.Status == ReportStatus.Issued)
+            return Conflict(new { message = "An issued report can't be changed.", code = "REPORT_ISSUED" });
+
+        var photo = report.Sections.SelectMany(s => s.Photos).FirstOrDefault(p => p.Id == photoId);
+        if (photo is null) return NotFound(new { message = "Photo not found." });
+
+        Db.ReportPhotos.Remove(photo);
+        await Db.SaveChangesAsync();
+        _files.DeleteFile(photo.FileUrl);                           // only after the row is gone
+
+        return NoContent();
+    }
+
+    // ---------- helpers ----------
+
+    /// My booking, if it is confirmed work (Paid, InProgress or Completed).
+    private Task<Booking?> FindMyBookingAsync(Guid bookingId, Guid engineerId) =>
+        Db.Bookings.AsNoTracking().FirstOrDefaultAsync(b => b.Id == bookingId && b.EngineerId == engineerId
+            && (b.Status == BookingStatus.Paid || b.Status == BookingStatus.InProgress || b.Status == BookingStatus.Completed));
+
+    private Task<InspectionReport?> LoadReportAsync(Guid bookingId, bool track)
+    {
+        var q = Db.InspectionReports.Include(r => r.Sections).ThenInclude(s => s.Photos).AsSplitQuery();
+        if (!track) q = q.AsNoTracking();
+        return q.FirstOrDefaultAsync(r => r.BookingId == bookingId);
+    }
+
+    /// RPT-YYYY-NNNN with a unique index + retry (same approach as REQ-YYYY-NNNN).
+    private async Task<InspectionReport> CreateDraftAsync(Guid bookingId, Guid engineerId)
+    {
+        var prefix = $"RPT-{DateTime.UtcNow.Year}-";
+        for (var attempt = 0; ; attempt++)
+        {
+            var count = await Db.InspectionReports.CountAsync(r => r.ReportNo.StartsWith(prefix));
+            var report = new InspectionReport
+            {
+                Id = Guid.NewGuid(),
+                BookingId = bookingId,
+                EngineerId = engineerId,
+                ReportNo = $"{prefix}{count + 1 + attempt:D4}",
+                Status = ReportStatus.Draft
+            };
+            Db.InspectionReports.Add(report);
+
+            try
+            {
+                await Db.SaveChangesAsync();
+                return report;
+            }
+            catch (DbUpdateException) when (attempt < 3)
+            {
+                Db.Entry(report).State = EntityState.Detached;
+
+                // Someone created this booking's report at the same moment: use theirs
+                var theirs = await LoadReportAsync(bookingId, track: false);
+                if (theirs is not null) return theirs;
+            }
+        }
+    }
+
+    private async Task<EngineerReportDto> BuildDtoAsync(InspectionReport report)
+    {
+        var types = await Db.SectionTypes.AsNoTracking().OrderBy(t => t.SortOrder).ToListAsync();
+        var byType = report.Sections.ToDictionary(s => s.SectionTypeId);
+
+        var rated = report.Sections
+            .Where(s => types.Any(t => t.Id == s.SectionTypeId))
+            .Select(s => (types.First(t => t.Id == s.SectionTypeId).Weight, s.Rating));
+
+        var missing = types.Where(t => !byType.ContainsKey(t.Id)).Select(t => t.NameAr).ToList();
+        if (string.IsNullOrWhiteSpace(report.Summary)) missing.Add("SUMMARY");
+
+        return new EngineerReportDto
+        {
+            Id = report.Id,
+            BookingId = report.BookingId,
+            ReportNo = report.ReportNo,
+            Status = report.Status.ToString(),
+            Summary = report.Summary,
+            Score = report.Status == ReportStatus.Issued ? report.OverallScore : ReportScoring.Calculate(rated),
+            IsComplete = missing.Count == 0,
+            Missing = missing,
+            Sections = types.Select(t =>
+            {
+                byType.TryGetValue(t.Id, out var s);
+                return new ReportSectionDto
+                {
+                    SectionTypeId = t.Id,
+                    NameAr = t.NameAr,
+                    Weight = t.Weight,
+                    SortOrder = t.SortOrder,
+                    Rating = s?.Rating.ToString(),
+                    Notes = s?.Notes,
+                    Photos = s is null ? new() : s.Photos
+                        .OrderBy(p => p.SortOrder)
+                        .Select(p => new ReportPhotoDto
+                        {
+                            Id = p.Id,
+                            Url = $"/api/report-photos/{p.Id}",
+                            Caption = p.Caption,
+                            SortOrder = p.SortOrder
+                        }).ToList()
+                };
+            }).ToList()
+        };
+    }
+}
