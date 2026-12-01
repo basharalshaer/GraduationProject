@@ -1,4 +1,5 @@
-﻿namespace Tafaqqad.Api.Dtos;
+﻿using Tafaqqad.Api.Models.Entities;
+namespace Tafaqqad.Api.Dtos;
 
 public class BookingPropertyDto
 {
@@ -13,6 +14,22 @@ public class BookingPropertyDto
     public string Address { get; set; } = string.Empty;
     public decimal? Lat { get; set; }
     public decimal? Lng { get; set; }
+
+    /// One mapping for every role's details page.
+    public static BookingPropertyDto From(Property p) => new()
+    {
+        Type = p.Type.ToString(),
+        AreaM2 = p.AreaM2,
+        Floor = p.Floor,
+        Bedrooms = p.Bedrooms,
+        Bathrooms = p.Bathrooms,
+        BuildingAge = p.BuildingAge,
+        HasParking = p.HasParking,
+        HasElevator = p.HasElevator,
+        Address = p.Address,
+        Lat = p.Lat,
+        Lng = p.Lng
+    };
 }
 
 public class BookingHistoryItemDto

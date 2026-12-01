@@ -1,0 +1,452 @@
+﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Tafaqqad.Api.Data;
+using Tafaqqad.Api.Dtos;
+using Tafaqqad.Api.Infrastructure;
+using Tafaqqad.Api.Models.Entities;
+using Tafaqqad.Api.Models.Enums;
+using Tafaqqad.Api.Services;
+
+namespace Tafaqqad.Api.Controllers.Offices;
+
+[Route("api/office/orders")]
+public class OfficeOrdersController : OfficeApiController
+{
+    /// The office's tabs, in display order. Each status belongs to exactly one tab.
+    private static readonly (string Key, BookingStatus[] Statuses)[] Tabs =
+    {
+        ("new",             new[] { BookingStatus.Requested, BookingStatus.Accepted }),
+        ("awaiting-client", new[] { BookingStatus.PriceProposed, BookingStatus.PriceApproved }),
+        ("upcoming",        new[] { BookingStatus.Paid }),
+        ("in-progress",     new[] { BookingStatus.InProgress }),
+        ("completed",       new[] { BookingStatus.Completed }),
+        ("closed",          new[] { BookingStatus.Rejected, BookingStatus.Cancelled })
+    };
+
+    /// The office still has to accept (with engineer + price) or reject these.
+    private static readonly BookingStatus[] DecisionStatuses = { BookingStatus.Requested, BookingStatus.Accepted };
+
+    private static string TabOf(BookingStatus status) =>
+        Tabs.First(t => t.Statuses.Contains(status)).Key;
+
+    private readonly IAppEmailSender _email;
+    private readonly ILogger<OfficeOrdersController> _logger;
+
+    public OfficeOrdersController(AppDbContext db, IAppEmailSender email,
+        ILogger<OfficeOrdersController> logger) : base(db)
+    {
+        _email = email;
+        _logger = logger;
+    }
+
+    /// <summary>The office's bookings with counts per tab. Optional filter by day.</summary>
+    /// <param name="tab">all (default), new, awaiting-client, upcoming, in-progress, completed or closed.</param>
+    /// <param name="date">Only bookings on this day (yyyy-MM-dd).</param>
+    /// <param name="page">Page number, starting at 1.</param>
+    /// <param name="pageSize">Items per page (1–50).</param>
+    [HttpGet]
+    public async Task<IActionResult> List([FromQuery] string? tab, [FromQuery] DateOnly? date,
+        [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
+    {
+        var office = await GetMyOfficeAsync(track: false);
+        if (office is null) return NotFound(new { message = "No office is linked to this account." });
+
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 50);
+
+        var tabKey = string.IsNullOrWhiteSpace(tab) ? "all" : tab.Trim().ToLowerInvariant();
+        var selected = Tabs.FirstOrDefault(t => t.Key == tabKey);
+        if (tabKey != "all" && selected.Key is null)
+            return BadRequest(new
+            {
+                message = $"Unknown tab '{tab}'. Use: all, {string.Join(", ", Tabs.Select(t => t.Key))}.",
+                code = "UNKNOWN_TAB"
+            });
+
+        // Only this office's bookings - the office comes from the token
+        var mine = Db.Bookings.AsNoTracking().Where(b => b.OfficeId == office.Id);
+        if (date is not null)
+        {
+            var day = date.Value;
+            mine = mine.Where(b => b.ScheduledDate == day);
+        }
+
+        var byStatus = await mine
+            .GroupBy(b => b.Status)
+            .Select(g => new { Status = g.Key, Count = g.Count() })
+            .ToListAsync();
+
+        var counts = new Dictionary<string, int> { ["all"] = byStatus.Sum(x => x.Count) };
+        foreach (var (key, statuses) in Tabs)
+            counts[key] = byStatus.Where(x => statuses.Contains(x.Status)).Sum(x => x.Count);
+
+        var filtered = mine;
+        if (tabKey != "all")
+        {
+            var statuses = selected.Statuses;
+            filtered = mine.Where(b => statuses.Contains(b.Status));
+        }
+
+        // Active work: nearest day first. History (completed, closed, all): newest first.
+        var nearestFirst = tabKey is "new" or "awaiting-client" or "upcoming" or "in-progress";
+        filtered = nearestFirst
+            ? filtered.OrderBy(b => b.ScheduledDate).ThenBy(b => b.CreatedAt)
+            : filtered.OrderByDescending(b => b.ScheduledDate).ThenByDescending(b => b.CreatedAt);
+
+        var total = await filtered.CountAsync();
+
+        var rows = await filtered
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(b => new
+            {
+                b.Id,
+                b.Status,
+                b.ScheduledDate,
+                b.CreatedAt,
+                b.InitialPrice,
+                b.FinalPrice,
+                ClientName = b.Client.FullName,
+                PropertyType = b.Property.Type,
+                b.Property.AreaM2,
+                b.Property.Address,
+                EngineerName = b.Engineer != null ? b.Engineer.User.FullName : null
+            })
+            .ToListAsync();
+
+        return Ok(new OfficeOrderListResponse
+        {
+            Total = total,
+            Page = page,
+            PageSize = pageSize,
+            Counts = counts,
+            Items = rows.Select(r => new OfficeOrderListItemDto
+            {
+                Id = r.Id,
+                Status = r.Status.ToString(),
+                Tab = TabOf(r.Status),
+                NeedsDecision = DecisionStatuses.Contains(r.Status),
+                ScheduledDate = r.ScheduledDate,
+                CreatedAt = r.CreatedAt,
+                InitialPrice = r.InitialPrice,
+                FinalPrice = r.FinalPrice,
+                ClientName = r.ClientName,
+                PropertyType = r.PropertyType.ToString(),
+                AreaM2 = r.AreaM2,
+                Address = r.Address,
+                EngineerName = r.EngineerName
+            }).ToList()
+        });
+    }
+
+    /// <summary>One of the office's bookings with the client, property and status history. Another office's booking gives 404.</summary>
+    /// <param name="id">The booking id.</param>
+    [HttpGet("{id:guid}")]
+    public async Task<IActionResult> Details(Guid id)
+    {
+        var office = await GetMyOfficeAsync(track: false);
+        if (office is null) return NotFound(new { message = "No office is linked to this account." });
+
+        var b = await Db.Bookings.AsNoTracking()
+            .Where(x => x.Id == id && x.OfficeId == office.Id)       // not ours = not found
+            .Select(x => new
+            {
+                x.Id,
+                x.Status,
+                x.ScheduledDate,
+                x.CreatedAt,
+                x.InitialPrice,
+                x.FinalPrice,
+                x.PriceReason,
+                x.RejectionReason,
+                Client = new { x.Client.FullName, x.Client.Phone },
+                x.Property,
+                Engineer = x.Engineer == null ? null : new
+                {
+                    x.Engineer.Id,
+                    x.Engineer.User.FullName,
+                    x.Engineer.Specialty,
+                    x.Engineer.YearsExperience
+                },
+                Payment = x.Payment == null ? null : new { x.Payment.Status, x.Payment.Amount, x.Payment.PaidAt },
+                Report = x.Report == null ? null : new
+                {
+                    x.Report.ReportNo,
+                    x.Report.Status,
+                    x.Report.OverallScore,
+                    x.Report.IssuedAt
+                },
+                History = x.StatusHistory
+                    .OrderBy(h => h.ChangedAt)
+                    .Select(h => new { h.FromStatus, h.ToStatus, Role = h.ChangedByUser.Role, h.ChangedAt, h.Note })
+                    .ToList()
+            })
+            .FirstOrDefaultAsync();
+
+        if (b is null) return NotFound(new { message = "Booking not found." });
+
+        return Ok(new OfficeOrderDetailsDto
+        {
+            Id = b.Id,
+            Status = b.Status.ToString(),
+            Tab = TabOf(b.Status),
+            NeedsDecision = DecisionStatuses.Contains(b.Status),
+            ScheduledDate = b.ScheduledDate,
+            CreatedAt = b.CreatedAt,
+            InitialPrice = b.InitialPrice,
+            FinalPrice = b.FinalPrice,
+            PriceReason = b.PriceReason,
+            RejectionReason = b.RejectionReason,
+            Client = new OfficeOrderClientDto { FullName = b.Client.FullName, Phone = b.Client.Phone },
+            Property = BookingPropertyDto.From(b.Property),
+            Engineer = b.Engineer is null ? null : new OfficeOrderEngineerDto
+            {
+                Id = b.Engineer.Id,
+                FullName = b.Engineer.FullName,
+                Specialty = b.Engineer.Specialty,
+                YearsExperience = b.Engineer.YearsExperience
+            },
+            Payment = b.Payment is null ? null : new BookingPaymentDto
+            {
+                Status = b.Payment.Status.ToString(),
+                Amount = b.Payment.Amount,
+                PaidAt = b.Payment.PaidAt
+            },
+            Report = b.Report is null ? null : new OfficeOrderReportDto
+            {
+                ReportNo = b.Report.ReportNo,
+                Status = b.Report.Status.ToString(),
+                OverallScore = b.Report.OverallScore,
+                IssuedAt = b.Report.IssuedAt
+            },
+            History = b.History.Select(h => new BookingHistoryItemDto
+            {
+                FromStatus = h.FromStatus?.ToString(),
+                ToStatus = h.ToStatus.ToString(),
+                ChangedBy = h.Role.ToString(),
+                ChangedAt = h.ChangedAt,
+                Note = h.Note
+            }).ToList()
+        });
+    }
+
+    /// <summary>The office's active engineers, marked available or busy on this booking's day.</summary>
+    /// <param name="id">The booking id.</param>
+    [HttpGet("{id:guid}/available-engineers")]
+    public async Task<IActionResult> AvailableEngineers(Guid id)
+    {
+        var office = await GetMyOfficeAsync(track: false);
+        if (office is null) return NotFound(new { message = "No office is linked to this account." });
+
+        var booking = await Db.Bookings.AsNoTracking()
+            .Where(b => b.Id == id && b.OfficeId == office.Id)
+            .Select(b => new { b.Id, b.ScheduledDate })
+            .FirstOrDefaultAsync();
+        if (booking is null) return NotFound(new { message = "Booking not found." });
+
+        var day = booking.ScheduledDate;
+
+        // Only engineers who can actually work: active in the office AND an active login
+        var items = await Db.Engineers.AsNoTracking()
+            .Where(e => e.OfficeId == office.Id
+                && e.Status == EngineerStatus.Active && e.User.Status == UserStatus.Active)
+            .Select(e => new AvailableEngineerDto
+            {
+                Id = e.Id,
+                FullName = e.User.FullName,
+                Specialty = e.Specialty,
+                YearsExperience = e.YearsExperience,
+                // Busy = another live booking on the same day (this booking itself doesn't count)
+                IsAvailable = !Db.Bookings.Any(o => o.EngineerId == e.Id && o.ScheduledDate == day
+                    && o.Id != booking.Id
+                    && o.Status != BookingStatus.Rejected && o.Status != BookingStatus.Cancelled)
+            })
+            .OrderByDescending(e => e.IsAvailable)
+            .ThenByDescending(e => e.YearsExperience)
+            .ThenBy(e => e.FullName)
+            .ToListAsync();
+
+        return Ok(new AvailableEngineersResponse { Date = day, Items = items });
+    }
+
+    /// <summary>Accepts a booking: assigns one of the office's engineers and sets the final price.</summary>
+    /// <remarks>
+    /// Moves the booking to PriceProposed; the client then approves or declines the price.
+    /// Error codes: NOT_AWAITING_DECISION, BOOKING_DATE_PASSED, PRICE_REASON_REQUIRED,
+    /// ENGINEER_NOT_FOUND, ENGINEER_INACTIVE, ENGINEER_BUSY, ENGINEER_BUSY_TRY_AGAIN.
+    /// </remarks>
+    /// <param name="id">The booking id.</param>
+    [HttpPost("{id:guid}/accept")]
+    public async Task<IActionResult> Accept(Guid id, AcceptOrderRequest req)
+    {
+        var office = await GetMyOfficeAsync(track: false);
+        if (office is null) return NotFound(new { message = "No office is linked to this account." });
+        if (office.Status == OfficeStatus.Suspended)
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "This office is suspended. Please contact support." });
+
+        var actorId = CurrentUserId!.Value;
+
+        var booking = await Db.Bookings
+            .Include(b => b.Client)
+            .FirstOrDefaultAsync(b => b.Id == id && b.OfficeId == office.Id);
+        if (booking is null) return NotFound(new { message = "Booking not found." });
+
+        if (!DecisionStatuses.Contains(booking.Status)
+            || !BookingWorkflow.CanMove(booking.Status, BookingStatus.PriceProposed))
+            return Conflict(new
+            {
+                message = $"This booking is no longer waiting for a decision (it is {booking.Status}).",
+                code = "NOT_AWAITING_DECISION"
+            });
+
+        if (booking.ScheduledDate < JordanClock.Today)
+            return Conflict(new { message = "The booking date has already passed.", code = "BOOKING_DATE_PASSED" });
+
+        // A price different from the list price must be explained to the client
+        var finalPrice = Math.Round(req.FinalPrice, 2);
+        var priceReason = string.IsNullOrWhiteSpace(req.PriceReason) ? null : req.PriceReason.Trim();
+        if (finalPrice != booking.InitialPrice && priceReason is null)
+            return BadRequest(new
+            {
+                message = "Explain to the client why the price differs from the list price.",
+                code = "PRICE_REASON_REQUIRED"
+            });
+
+        // The engineer must be ours and able to work
+        var engineer = await Db.Engineers
+            .Include(e => e.User)
+            .FirstOrDefaultAsync(e => e.Id == req.EngineerId!.Value && e.OfficeId == office.Id);
+        if (engineer is null)
+            return BadRequest(new { message = "This engineer is not in your office.", code = "ENGINEER_NOT_FOUND" });
+        if (engineer.Status != EngineerStatus.Active || engineer.User.Status != UserStatus.Active)
+            return BadRequest(new { message = "This engineer can't take inspections right now.", code = "ENGINEER_INACTIVE" });
+
+        await using (var tx = await Db.Database.BeginTransactionAsync())
+        {
+            // One assignment at a time per engineer + day
+            var lockName = $"engineer-day:{engineer.Id}:{booking.ScheduledDate:yyyy-MM-dd}";
+            if (!await SqlLocks.TryAcquireAsync(Db, lockName))
+                return Conflict(new { message = "Please try again in a moment.", code = "ENGINEER_BUSY_TRY_AGAIN" });
+
+            var busy = await Db.Bookings.AnyAsync(o => o.EngineerId == engineer.Id
+                && o.ScheduledDate == booking.ScheduledDate && o.Id != booking.Id
+                && o.Status != BookingStatus.Rejected && o.Status != BookingStatus.Cancelled);
+            if (busy)
+                return Conflict(new { message = "This engineer already has an inspection on that day.", code = "ENGINEER_BUSY" });
+
+            booking.EngineerId = engineer.Id;
+            booking.FinalPrice = finalPrice;
+            booking.PriceReason = priceReason;
+            BookingWorkflow.Move(Db, booking, BookingStatus.PriceProposed, actorId, priceReason);
+
+            Db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actorId,
+                OfficeId = office.Id,
+                Action = "BookingAccepted",
+                OldValue = $"{booking.InitialPrice:0.##} JOD",
+                NewValue = $"{booking.ScheduledDate:yyyy-MM-dd}: {engineer.User.FullName}, {finalPrice:0.##} JOD",
+                CreatedAt = DateTime.UtcNow
+            });
+
+            // RowVersion: if the client cancelled meanwhile, this throws and the handler returns 409
+            await Db.SaveChangesAsync();
+            await tx.CommitAsync();
+        }
+
+        var emailSent = false;
+        try
+        {
+            await _email.SendAsync(booking.Client.Email, "تم قبول طلب الفحص - تفقّد",
+                $"مرحباً {booking.Client.FullName}،{Environment.NewLine}" +
+                $"وافق {office.Name} على طلب الفحص بتاريخ {booking.ScheduledDate:yyyy-MM-dd}.{Environment.NewLine}" +
+                $"المهندس: {engineer.User.FullName}{Environment.NewLine}" +
+                $"السعر النهائي: {finalPrice:0.##} دينار" +
+                (priceReason is null ? "" : $"{Environment.NewLine}سبب تعديل السعر: {priceReason}") +
+                $"{Environment.NewLine}يرجى الدخول للموافقة على السعر وإتمام الدفع.");
+            emailSent = true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not email client about accepted booking {BookingId}", booking.Id);
+        }
+
+        return Ok(new
+        {
+            id = booking.Id,
+            status = booking.Status.ToString(),
+            engineerName = engineer.User.FullName,
+            finalPrice,
+            emailSent,
+            message = "Accepted. The client will be asked to approve the price."
+        });
+    }
+
+    /// <summary>Rejects a booking with a reason the client will see. The day's place is freed.</summary>
+    /// <remarks>Error codes: NOT_AWAITING_DECISION.</remarks>
+    /// <param name="id">The booking id.</param>
+    [HttpPost("{id:guid}/reject")]
+    public async Task<IActionResult> Reject(Guid id, RejectOrderRequest req)
+    {
+        var office = await GetMyOfficeAsync(track: false);
+        if (office is null) return NotFound(new { message = "No office is linked to this account." });
+        if (office.Status == OfficeStatus.Suspended)
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "This office is suspended. Please contact support." });
+
+        var actorId = CurrentUserId!.Value;
+
+        var booking = await Db.Bookings
+            .Include(b => b.Client)
+            .FirstOrDefaultAsync(b => b.Id == id && b.OfficeId == office.Id);
+        if (booking is null) return NotFound(new { message = "Booking not found." });
+
+        if (!DecisionStatuses.Contains(booking.Status)
+            || !BookingWorkflow.CanMove(booking.Status, BookingStatus.Rejected))
+            return Conflict(new
+            {
+                message = $"This booking is no longer waiting for a decision (it is {booking.Status}).",
+                code = "NOT_AWAITING_DECISION"
+            });
+
+        var reason = req.Reason.Trim();
+        booking.RejectionReason = reason;
+        BookingWorkflow.Move(Db, booking, BookingStatus.Rejected, actorId, reason);
+
+        Db.AuditLogs.Add(new AuditLog
+        {
+            Id = Guid.NewGuid(),
+            ActorUserId = actorId,
+            OfficeId = office.Id,
+            Action = "BookingRejected",
+            OldValue = $"{booking.ScheduledDate:yyyy-MM-dd}",
+            NewValue = reason,
+            CreatedAt = DateTime.UtcNow
+        });
+
+        await Db.SaveChangesAsync();
+
+        var emailSent = false;
+        try
+        {
+            await _email.SendAsync(booking.Client.Email, "تعذّر قبول طلب الفحص - تفقّد",
+                $"مرحباً {booking.Client.FullName}،{Environment.NewLine}" +
+                $"نعتذر، لم يتمكن {office.Name} من قبول طلب الفحص بتاريخ {booking.ScheduledDate:yyyy-MM-dd}.{Environment.NewLine}" +
+                $"السبب: {reason}{Environment.NewLine}" +
+                "يمكنك اختيار مكتب آخر أو موعد آخر من المنصة.");
+            emailSent = true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not email client about rejected booking {BookingId}", booking.Id);
+        }
+
+        return Ok(new
+        {
+            id = booking.Id,
+            status = booking.Status.ToString(),
+            emailSent,
+            message = "The booking was rejected and the client was told why."
+        });
+    }
+}
