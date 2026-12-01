@@ -17,8 +17,16 @@ public class EngineerReportController : EngineerApiController
     private const int MaxPhotosPerSection = 6;
 
     private readonly IFileStorage _files;
+    private readonly IAppEmailSender _email;
+    private readonly ILogger<EngineerReportController> _logger;
 
-    public EngineerReportController(AppDbContext db, IFileStorage files) : base(db) => _files = files;
+    public EngineerReportController(AppDbContext db, IFileStorage files, IAppEmailSender email,
+        ILogger<EngineerReportController> logger) : base(db)
+    {
+        _files = files;
+        _email = email;
+        _logger = logger;
+    }
 
     /// <summary>The report of one of my inspections (draft or issued).</summary>
     /// <remarks>Error codes: REPORT_NOT_STARTED.</remarks>
@@ -217,6 +225,94 @@ public class EngineerReportController : EngineerApiController
         _files.DeleteFile(photo.FileUrl);                           // only after the row is gone
 
         return NoContent();
+    }
+    /// <summary>Issues the report. Checks it is complete, locks it, stores the final score,
+    /// completes the booking and releases the payment to the office. This can't be undone.</summary>
+    /// <remarks>
+    /// Complete = every section rated, a note on every section that isn't Ok, and a summary.
+    /// Error codes: REPORT_NOT_STARTED, REPORT_ISSUED, NOT_IN_PROGRESS, REPORT_INCOMPLETE (with "missing").
+    /// </remarks>
+    [HttpPost("issue")]
+    public async Task<IActionResult> Issue(Guid bookingId)
+    {
+        var me = await GetMyEngineerAsync();
+        if (me is null) return EngineerInactive();
+
+        // Tracked: the booking, its payment and the report all change in this one save
+        var booking = await Db.Bookings
+            .Include(b => b.Payment)
+            .Include(b => b.Client)
+            .FirstOrDefaultAsync(b => b.Id == bookingId && b.EngineerId == me.Id
+                && (b.Status == BookingStatus.Paid || b.Status == BookingStatus.InProgress || b.Status == BookingStatus.Completed));
+        if (booking is null) return NotFound(new { message = "Inspection not found." });
+
+        var report = await LoadReportAsync(bookingId, track: true);
+        if (report is null)
+            return NotFound(new { message = "The report hasn't been started yet.", code = "REPORT_NOT_STARTED" });
+        if (report.Status == ReportStatus.Issued)
+            return Conflict(new { message = "This report is already issued.", code = "REPORT_ISSUED" });
+        if (booking.Status != BookingStatus.InProgress)
+            return Conflict(new { message = $"The inspection is {booking.Status}.", code = "NOT_IN_PROGRESS" });
+
+        // 1) Is it complete?
+        var types = await Db.SectionTypes.AsNoTracking().OrderBy(t => t.SortOrder).ToListAsync();
+        var missing = new List<string>();
+        foreach (var t in types)
+        {
+            var s = report.Sections.FirstOrDefault(x => x.SectionTypeId == t.Id);
+            if (s is null) missing.Add(t.NameAr);
+            else if (s.Rating != SectionRating.Ok && string.IsNullOrWhiteSpace(s.Notes))
+                missing.Add($"NOTES:{t.NameAr}");          // a problem must be explained
+        }
+        if (string.IsNullOrWhiteSpace(report.Summary)) missing.Add("SUMMARY");
+
+        if (missing.Count > 0)
+            return Conflict(new { message = "The report is not complete yet.", code = "REPORT_INCOMPLETE", missing });
+
+        // 2) Lock the report with its final score
+        var now = DateTime.UtcNow;
+        report.OverallScore = ReportScoring.Calculate(report.Sections
+            .Select(s => (types.First(t => t.Id == s.SectionTypeId).Weight, s.Rating)));
+        report.Status = ReportStatus.Issued;
+        report.IssuedAt = now;
+
+        // 3) Complete the booking (history row included)
+        BookingWorkflow.Move(Db, booking, BookingStatus.Completed, me.UserId, $"Report {report.ReportNo} issued");
+
+        // 4) The office gets the money only now
+        if (booking.Payment is { Status: PaymentStatus.Paid } payment)
+        {
+            payment.Status = PaymentStatus.Released;
+            payment.ReleasedAt = now;
+        }
+
+        // 5) Shows in the office's activity
+        Db.AuditLogs.Add(new AuditLog
+        {
+            Id = Guid.NewGuid(),
+            ActorUserId = me.UserId,
+            OfficeId = booking.OfficeId,
+            Action = "ReportIssued",
+            NewValue = $"{report.ReportNo}: {report.OverallScore}/100",
+            CreatedAt = now
+        });
+
+        // All of the above together, or none of it. RowVersion stops a double issue.
+        await Db.SaveChangesAsync();
+
+        try
+        {
+            await _email.SendAsync(booking.Client.Email, "تقرير فحص العقار جاهز - تفقّد",
+                $"مرحباً {booking.Client.FullName}،{Environment.NewLine}" +
+                $"تقرير فحص العقار جاهز. رقم التقرير: {report.ReportNo}، التقييم العام: {report.OverallScore}/100.{Environment.NewLine}" +
+                "يمكنك الاطلاع عليه من صفحة حجوزاتي، ويسعدنا تقييمك للمكتب.");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not email client about issued report {ReportNo}", report.ReportNo);
+        }
+
+        return Ok(await BuildDtoAsync(report));
     }
 
     // ---------- helpers ----------
