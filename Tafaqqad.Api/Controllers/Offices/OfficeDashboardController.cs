@@ -36,14 +36,18 @@ public class OfficeDashboardController : OfficeApiController
         // so the dashboard and the orders page always show the same counts.
         var bookings = Db.Bookings.AsNoTracking().Where(b => b.OfficeId == office.Id);
 
+        // "Today" and "this month" follow Jordan's calendar
+        var today = JordanClock.Today;
+
+        // Same rule as the "new" tab: expired requests (day passed) don't count
         var newRequests = await bookings.CountAsync(b =>
-            b.Status == BookingStatus.Requested || b.Status == BookingStatus.Accepted);
+            (b.Status == BookingStatus.Requested || b.Status == BookingStatus.Accepted)
+            && b.ScheduledDate >= today);
 
         var inProgress = await bookings.CountAsync(b =>
             b.Status == BookingStatus.Paid || b.Status == BookingStatus.InProgress);
 
-        // "This month" is Jordan's calendar month; IssuedAt is stored in UTC
-        var today = JordanClock.Today;
+        // IsExpired is stored in UTC, so compare with the UTC moment the Jordan month started
         var monthStartUtc = JordanClock.StartOfDayUtc(new DateOnly(today.Year, today.Month, 1));
         var completedThisMonth = await bookings.CountAsync(b =>
             b.Status == BookingStatus.Completed
