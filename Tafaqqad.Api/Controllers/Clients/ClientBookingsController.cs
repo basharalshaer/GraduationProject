@@ -38,15 +38,22 @@ public class ClientBookingsController : ClientApiController
     private static string TabOf(BookingStatus status) =>
         Tabs.First(t => t.Statuses.Contains(status)).Key;
 
+    /// Payment methods a client may choose. "test-decline" makes the fake gateway refuse the
+    /// payment, so it's allowed only while developing (to test the "declined" screen).
+    private static readonly string[] PaymentMethods = { "card", "cliq" };
+    private static readonly string[] DevPaymentMethods = { "card", "cliq", "test-decline" };
+
     private readonly IAppEmailSender _email;
     private readonly IPaymentGateway _payments;
+    private readonly IWebHostEnvironment _env;
     private readonly ILogger<ClientBookingsController> _logger;
 
     public ClientBookingsController(AppDbContext db, IAppEmailSender email,
-        IPaymentGateway payments, ILogger<ClientBookingsController> logger) : base(db)
+        IPaymentGateway payments, IWebHostEnvironment env, ILogger<ClientBookingsController> logger) : base(db)
     {
         _email = email;
         _payments = payments;
+        _env = env;
         _logger = logger;
     }
 
@@ -204,11 +211,11 @@ public class ClientBookingsController : ClientApiController
             EmailSent = emailSent,
             Message = "Your request was sent. The office will reply with the final price."
         });
-    } 
-          /// <summary> The client's own bookings, newest first, with counts per tab.</summary>
-         /// <param name="tab">all (default), awaiting-office, awaiting-me, in-progress, completed or closed.</param>
-         /// <param name="page">Page number, starting at 1.</param>
-         /// <param name="pageSize">Items per page (1–50).</param>
+    }
+    /// <summary> The client's own bookings, newest first, with counts per tab.</summary>
+    /// <param name="tab">all (default), awaiting-office, awaiting-me, in-progress, completed or closed.</param>
+    /// <param name="page">Page number, starting at 1.</param>
+    /// <param name="pageSize">Items per page (1–50).</param>
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] string? tab,
         [FromQuery] int page = 1, [FromQuery] int pageSize = 10)
@@ -523,7 +530,7 @@ public class ClientBookingsController : ClientApiController
     /// <remarks>
     /// Paying twice is impossible: one lock per booking, and the booking is re-read after the lock.
     /// Error codes: NOT_AWAITING_PAYMENT, ALREADY_PAID, BOOKING_DATE_PASSED, PAYMENT_IN_PROGRESS,
-    /// PAYMENT_DECLINED (402).
+    /// PAYMENT_DECLINED (402), INVALID_PAYMENT_METHOD (400).
     /// </remarks>
     /// <param name="id">The booking id.</param>
     /// <param name="req">Optional: { "method": "card" }. Send {} for the default.</param>
@@ -537,6 +544,14 @@ public class ClientBookingsController : ClientApiController
             return NotFound(new { message = "Booking not found." });
 
         var method = string.IsNullOrWhiteSpace(req?.Method) ? "card" : req!.Method!.Trim().ToLowerInvariant();
+
+        var allowedMethods = _env.IsDevelopment() ? DevPaymentMethods : PaymentMethods;
+        if (!allowedMethods.Contains(method))
+            return BadRequest(new
+            {
+                message = $"Unknown payment method '{method}'. Use: {string.Join(", ", allowedMethods)}.",
+                code = "INVALID_PAYMENT_METHOD"
+            });
 
         Booking booking;
         Payment payment;
@@ -638,5 +653,5 @@ public class ClientBookingsController : ClientApiController
     }
     /// One lock per office + day, so two clients can't take the last place together.
     private Task<bool> TryLockSlotAsync(Guid officeId, DateOnly date) =>
-        SqlLocks.TryAcquireAsync(Db, $"booking-slot:{officeId}:{date:yyyy-MM-dd}", SlotLockTimeoutMs);  
+        SqlLocks.TryAcquireAsync(Db, $"booking-slot:{officeId}:{date:yyyy-MM-dd}", SlotLockTimeoutMs);
 }
