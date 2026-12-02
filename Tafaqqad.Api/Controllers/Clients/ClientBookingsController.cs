@@ -38,15 +38,44 @@ public class ClientBookingsController : ClientApiController
     private static string TabOf(BookingStatus status) =>
         Tabs.First(t => t.Statuses.Contains(status)).Key;
 
+    /// An unpaid booking whose day has passed (Jordan calendar). Nothing can happen to it any more:
+    /// the office can't accept it and the client can't approve or pay. It is worked out from the date
+    /// (no status change, no background job): shown in the "closed" tab and not counted as open.
+    private static bool IsExpired(BookingStatus status, DateOnly date, DateOnly today) =>
+        OpenStatuses.Contains(status) && date < today;
+
+    /// The tab of a booking, taking expiry into account.
+    private static string TabOf(BookingStatus status, DateOnly date, DateOnly today) =>
+        IsExpired(status, date, today) ? "closed" : TabOf(status);
+
+    /// The bookings of one tab, as a database query (the same rule as TabOf above).
+    private static IQueryable<Booking> WhereTab(IQueryable<Booking> q, string key, DateOnly today)
+    {
+        var statuses = Tabs.First(t => t.Key == key).Statuses;
+        if (key == "closed")
+            return q.Where(b => statuses.Contains(b.Status)
+                || (OpenStatuses.Contains(b.Status) && b.ScheduledDate < today));
+        if (statuses.Any(s => OpenStatuses.Contains(s)))      // awaiting-office, awaiting-me
+            return q.Where(b => statuses.Contains(b.Status) && b.ScheduledDate >= today);
+        return q.Where(b => statuses.Contains(b.Status));
+    }
+
+    /// Payment methods a client may choose. "test-decline" makes the fake gateway refuse the
+    /// payment, so it's allowed only while developing (to test the "declined" screen).
+    private static readonly string[] PaymentMethods = { "card", "cliq" };
+    private static readonly string[] DevPaymentMethods = { "card", "cliq", "test-decline" };
+
     private readonly IAppEmailSender _email;
     private readonly IPaymentGateway _payments;
+    private readonly IWebHostEnvironment _env;
     private readonly ILogger<ClientBookingsController> _logger;
 
     public ClientBookingsController(AppDbContext db, IAppEmailSender email,
-        IPaymentGateway payments, ILogger<ClientBookingsController> logger) : base(db)
+        IPaymentGateway payments, IWebHostEnvironment env, ILogger<ClientBookingsController> logger) : base(db)
     {
         _email = email;
         _payments = payments;
+        _env = env;
         _logger = logger;
     }
 
@@ -100,8 +129,9 @@ public class ClientBookingsController : ClientApiController
         if (!isOpen)
             return BadRequest(new { message = "The office is closed on this day.", code = "OFFICE_CLOSED" });
 
-        // 5) Limit unpaid bookings per client
-        var openCount = await Db.Bookings.CountAsync(b => b.ClientId == clientId && OpenStatuses.Contains(b.Status));
+        // 5) Limit unpaid bookings per client (expired ones, whose day has passed, don't count)
+        var openCount = await Db.Bookings.CountAsync(b => b.ClientId == clientId
+            && OpenStatuses.Contains(b.Status) && b.ScheduledDate >= today);
         if (openCount >= MaxOpenBookings)
             return Conflict(new
             {
@@ -204,11 +234,11 @@ public class ClientBookingsController : ClientApiController
             EmailSent = emailSent,
             Message = "Your request was sent. The office will reply with the final price."
         });
-    } 
-          /// <summary> The client's own bookings, newest first, with counts per tab.</summary>
-         /// <param name="tab">all (default), awaiting-office, awaiting-me, in-progress, completed or closed.</param>
-         /// <param name="page">Page number, starting at 1.</param>
-         /// <param name="pageSize">Items per page (1–50).</param>
+    }
+    /// <summary> The client's own bookings, newest first, with counts per tab.</summary>
+    /// <param name="tab">all (default), awaiting-office, awaiting-me, in-progress, completed or closed.</param>
+    /// <param name="page">Page number, starting at 1.</param>
+    /// <param name="pageSize">Items per page (1–50).</param>
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] string? tab,
         [FromQuery] int page = 1, [FromQuery] int pageSize = 10)
@@ -230,23 +260,22 @@ public class ClientBookingsController : ClientApiController
 
         // Only this client's bookings - the id comes from the token
         var mine = Db.Bookings.AsNoTracking().Where(b => b.ClientId == clientId);
+        var today = JordanClock.Today;
 
-        // Badge numbers: one GROUP BY in the database, then sum per tab in memory (at most 9 rows)
+        // Badge numbers: one GROUP BY in the database (status + "is the day over?"),
+        // then sum per tab in memory (at most 18 rows)
         var byStatus = await mine
-            .GroupBy(b => b.Status)
-            .Select(g => new { Status = g.Key, Count = g.Count() })
+            .GroupBy(b => new { b.Status, Past = b.ScheduledDate < today })
+            .Select(g => new { g.Key.Status, g.Key.Past, Count = g.Count() })
             .ToListAsync();
 
         var counts = new Dictionary<string, int> { ["all"] = byStatus.Sum(x => x.Count) };
-        foreach (var (key, statuses) in Tabs)
-            counts[key] = byStatus.Where(x => statuses.Contains(x.Status)).Sum(x => x.Count);
+        foreach (var (key, _) in Tabs)
+            counts[key] = byStatus
+                .Where(x => (x.Past && OpenStatuses.Contains(x.Status) ? "closed" : TabOf(x.Status)) == key)
+                .Sum(x => x.Count);
 
-        var filtered = mine;
-        if (tabKey != "all")
-        {
-            var statuses = selected.Statuses;
-            filtered = mine.Where(b => statuses.Contains(b.Status));
-        }
+        var filtered = tabKey == "all" ? mine : WhereTab(mine, tabKey, today);
 
         var total = await filtered.CountAsync();
 
@@ -283,7 +312,8 @@ public class ClientBookingsController : ClientApiController
             {
                 Id = r.Id,
                 Status = r.Status.ToString(),
-                Tab = TabOf(r.Status),
+                Tab = TabOf(r.Status, r.ScheduledDate, today),
+                IsExpired = IsExpired(r.Status, r.ScheduledDate, today),
                 ScheduledDate = r.ScheduledDate,
                 InitialPrice = r.InitialPrice,
                 FinalPrice = r.FinalPrice,
@@ -347,14 +377,18 @@ public class ClientBookingsController : ClientApiController
 
         if (b is null) return NotFound(new { message = "Booking not found." });
 
+        // An expired booking (unpaid, day passed) is closed: no buttons
+        var expired = IsExpired(b.Status, b.ScheduledDate, JordanClock.Today);
+
         return Ok(new ClientBookingDetailsDto
         {
             Id = b.Id,
             Status = b.Status.ToString(),
-            Tab = TabOf(b.Status),
-            CanCancel = OpenStatuses.Contains(b.Status),
-            CanApprovePrice = b.Status == BookingStatus.PriceProposed,
-            CanPay = b.Status == BookingStatus.PriceApproved,
+            Tab = expired ? "closed" : TabOf(b.Status),
+            IsExpired = expired,
+            CanCancel = OpenStatuses.Contains(b.Status) && !expired,
+            CanApprovePrice = b.Status == BookingStatus.PriceProposed && !expired,
+            CanPay = b.Status == BookingStatus.PriceApproved && !expired,
             ScheduledDate = b.ScheduledDate,
             InitialPrice = b.InitialPrice,
             FinalPrice = b.FinalPrice,
@@ -523,7 +557,7 @@ public class ClientBookingsController : ClientApiController
     /// <remarks>
     /// Paying twice is impossible: one lock per booking, and the booking is re-read after the lock.
     /// Error codes: NOT_AWAITING_PAYMENT, ALREADY_PAID, BOOKING_DATE_PASSED, PAYMENT_IN_PROGRESS,
-    /// PAYMENT_DECLINED (402).
+    /// PAYMENT_DECLINED (402), INVALID_PAYMENT_METHOD (400).
     /// </remarks>
     /// <param name="id">The booking id.</param>
     /// <param name="req">Optional: { "method": "card" }. Send {} for the default.</param>
@@ -537,6 +571,14 @@ public class ClientBookingsController : ClientApiController
             return NotFound(new { message = "Booking not found." });
 
         var method = string.IsNullOrWhiteSpace(req?.Method) ? "card" : req!.Method!.Trim().ToLowerInvariant();
+
+        var allowedMethods = _env.IsDevelopment() ? DevPaymentMethods : PaymentMethods;
+        if (!allowedMethods.Contains(method))
+            return BadRequest(new
+            {
+                message = $"Unknown payment method '{method}'. Use: {string.Join(", ", allowedMethods)}.",
+                code = "INVALID_PAYMENT_METHOD"
+            });
 
         Booking booking;
         Payment payment;
@@ -638,5 +680,5 @@ public class ClientBookingsController : ClientApiController
     }
     /// One lock per office + day, so two clients can't take the last place together.
     private Task<bool> TryLockSlotAsync(Guid officeId, DateOnly date) =>
-        SqlLocks.TryAcquireAsync(Db, $"booking-slot:{officeId}:{date:yyyy-MM-dd}", SlotLockTimeoutMs);  
+        SqlLocks.TryAcquireAsync(Db, $"booking-slot:{officeId}:{date:yyyy-MM-dd}", SlotLockTimeoutMs);
 }

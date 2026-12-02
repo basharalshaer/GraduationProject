@@ -5,6 +5,7 @@ public class OfficeOrderListItemDto
     public Guid Id { get; set; }
     public string Status { get; set; } = string.Empty;
     public string Tab { get; set; } = string.Empty;          // new, awaiting-client, upcoming, in-progress, completed, closed
+    public bool IsExpired { get; set; }                       // unpaid and its day has passed (shown in "closed")
     public bool NeedsDecision { get; set; }                   // the office must accept or reject
     public DateOnly ScheduledDate { get; set; }
     public DateTime CreatedAt { get; set; }
@@ -49,6 +50,7 @@ public class OfficeOrderDetailsDto
     public Guid Id { get; set; }
     public string Status { get; set; } = string.Empty;
     public string Tab { get; set; } = string.Empty;
+    public bool IsExpired { get; set; }                       // unpaid and its day has passed: no actions
     public bool NeedsDecision { get; set; }
     public DateOnly ScheduledDate { get; set; }
     public DateTime CreatedAt { get; set; }

@@ -1,6 +1,7 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Tafaqqad.Api.Data;
+using Tafaqqad.Api.Infrastructure;
 using Tafaqqad.Api.Models.Enums;
 
 namespace Tafaqqad.Api.Controllers.Offices;
@@ -31,6 +32,27 @@ public class OfficeDashboardController : OfficeApiController
         var engineers = await Db.Engineers.Where(e => e.OfficeId == office.Id)
             .Select(e => new { e.Status, UserStatus = e.User.Status }).ToListAsync();
 
+        // Booking numbers use the same groups as the tabs of GET api/office/orders,
+        // so the dashboard and the orders page always show the same counts.
+        var bookings = Db.Bookings.AsNoTracking().Where(b => b.OfficeId == office.Id);
+
+        // "Today" and "this month" follow Jordan's calendar
+        var today = JordanClock.Today;
+
+        // Same rule as the "new" tab: expired requests (day passed) don't count
+        var newRequests = await bookings.CountAsync(b =>
+            (b.Status == BookingStatus.Requested || b.Status == BookingStatus.Accepted)
+            && b.ScheduledDate >= today);
+
+        var inProgress = await bookings.CountAsync(b =>
+            b.Status == BookingStatus.Paid || b.Status == BookingStatus.InProgress);
+
+        // IsExpired is stored in UTC, so compare with the UTC moment the Jordan month started
+        var monthStartUtc = JordanClock.StartOfDayUtc(new DateOnly(today.Year, today.Month, 1));
+        var completedThisMonth = await bookings.CountAsync(b =>
+            b.Status == BookingStatus.Completed
+            && b.Report != null && b.Report.IssuedAt >= monthStartUtc);
+
         return Ok(new
         {
             office.Name,
@@ -48,8 +70,7 @@ public class OfficeDashboardController : OfficeApiController
             c.OpenDays,
             office.RatingAvg,
             office.RatingCount,
-            // Bookings come from Person B's part; zeros until then
-            Bookings = new { NewRequests = 0, InProgress = 0, CompletedThisMonth = 0 }
+            Bookings = new { NewRequests = newRequests, InProgress = inProgress, CompletedThisMonth = completedThisMonth }
         });
     }
 

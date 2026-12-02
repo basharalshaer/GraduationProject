@@ -29,6 +29,35 @@ public class OfficeOrdersController : OfficeApiController
     private static string TabOf(BookingStatus status) =>
         Tabs.First(t => t.Statuses.Contains(status)).Key;
 
+    /// Not paid yet: the office or the client still has to act.
+    private static readonly BookingStatus[] UnpaidStatuses =
+    {
+        BookingStatus.Requested, BookingStatus.Accepted,
+        BookingStatus.PriceProposed, BookingStatus.PriceApproved
+    };
+
+    /// An unpaid booking whose day has passed (Jordan calendar). Nothing can happen to it any more
+    /// (accept, approve and pay all refuse past dates). Worked out from the date, no status change:
+    /// shown in the "closed" tab and it never needs a decision. Same rule as the client side.
+    private static bool IsExpired(BookingStatus status, DateOnly date, DateOnly today) =>
+        UnpaidStatuses.Contains(status) && date < today;
+
+    /// The tab of a booking, taking expiry into account.
+    private static string TabOf(BookingStatus status, DateOnly date, DateOnly today) =>
+        IsExpired(status, date, today) ? "closed" : TabOf(status);
+
+    /// The bookings of one tab, as a database query (the same rule as TabOf above).
+    private static IQueryable<Booking> WhereTab(IQueryable<Booking> q, string key, DateOnly today)
+    {
+        var statuses = Tabs.First(t => t.Key == key).Statuses;
+        if (key == "closed")
+            return q.Where(b => statuses.Contains(b.Status)
+                || (UnpaidStatuses.Contains(b.Status) && b.ScheduledDate < today));
+        if (statuses.Any(s => UnpaidStatuses.Contains(s)))    // new, awaiting-client
+            return q.Where(b => statuses.Contains(b.Status) && b.ScheduledDate >= today);
+        return q.Where(b => statuses.Contains(b.Status));
+    }
+
     private readonly IAppEmailSender _email;
     private readonly ILogger<OfficeOrdersController> _logger;
 
@@ -71,21 +100,21 @@ public class OfficeOrdersController : OfficeApiController
             mine = mine.Where(b => b.ScheduledDate == day);
         }
 
+        var today = JordanClock.Today;
+
+        // Badge numbers: GROUP BY status + "is the day over?", then sum per tab in memory
         var byStatus = await mine
-            .GroupBy(b => b.Status)
-            .Select(g => new { Status = g.Key, Count = g.Count() })
+            .GroupBy(b => new { b.Status, Past = b.ScheduledDate < today })
+            .Select(g => new { g.Key.Status, g.Key.Past, Count = g.Count() })
             .ToListAsync();
 
         var counts = new Dictionary<string, int> { ["all"] = byStatus.Sum(x => x.Count) };
-        foreach (var (key, statuses) in Tabs)
-            counts[key] = byStatus.Where(x => statuses.Contains(x.Status)).Sum(x => x.Count);
+        foreach (var (key, _) in Tabs)
+            counts[key] = byStatus
+                .Where(x => (x.Past && UnpaidStatuses.Contains(x.Status) ? "closed" : TabOf(x.Status)) == key)
+                .Sum(x => x.Count);
 
-        var filtered = mine;
-        if (tabKey != "all")
-        {
-            var statuses = selected.Statuses;
-            filtered = mine.Where(b => statuses.Contains(b.Status));
-        }
+        var filtered = tabKey == "all" ? mine : WhereTab(mine, tabKey, today);
 
         // Active work: nearest day first. History (completed, closed, all): newest first.
         var nearestFirst = tabKey is "new" or "awaiting-client" or "upcoming" or "in-progress";
@@ -124,8 +153,9 @@ public class OfficeOrdersController : OfficeApiController
             {
                 Id = r.Id,
                 Status = r.Status.ToString(),
-                Tab = TabOf(r.Status),
-                NeedsDecision = DecisionStatuses.Contains(r.Status),
+                Tab = TabOf(r.Status, r.ScheduledDate, today),
+                IsExpired = IsExpired(r.Status, r.ScheduledDate, today),
+                NeedsDecision = DecisionStatuses.Contains(r.Status) && r.ScheduledDate >= today,
                 ScheduledDate = r.ScheduledDate,
                 CreatedAt = r.CreatedAt,
                 InitialPrice = r.InitialPrice,
@@ -185,12 +215,16 @@ public class OfficeOrdersController : OfficeApiController
 
         if (b is null) return NotFound(new { message = "Booking not found." });
 
+        // An expired booking (unpaid, day passed) is closed: no accept / reject buttons
+        var expired = IsExpired(b.Status, b.ScheduledDate, JordanClock.Today);
+
         return Ok(new OfficeOrderDetailsDto
         {
             Id = b.Id,
             Status = b.Status.ToString(),
-            Tab = TabOf(b.Status),
-            NeedsDecision = DecisionStatuses.Contains(b.Status),
+            Tab = expired ? "closed" : TabOf(b.Status),
+            IsExpired = expired,
+            NeedsDecision = DecisionStatuses.Contains(b.Status) && !expired,
             ScheduledDate = b.ScheduledDate,
             CreatedAt = b.CreatedAt,
             InitialPrice = b.InitialPrice,

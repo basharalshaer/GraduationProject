@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Tafaqqad.Api.Data;
 using Tafaqqad.Api.Dtos;
+using Tafaqqad.Api.Infrastructure;
 using Tafaqqad.Api.Models.Entities;
 using Tafaqqad.Api.Models.Enums;
 using Tafaqqad.Api.Services;
@@ -31,6 +32,16 @@ public class AdminOfficesController : ControllerBase
 
     private Guid AdminId =>
         Guid.Parse(User.FindFirstValue("sub") ?? User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    /// Paid work: the client paid and an engineer is assigned. An office with these can't be suspended.
+    private static readonly BookingStatus[] PaidWorkStatuses = { BookingStatus.Paid, BookingStatus.InProgress };
+
+    /// Not paid yet: cancelled automatically when the office is suspended.
+    private static readonly BookingStatus[] UnpaidStatuses =
+    {
+        BookingStatus.Requested, BookingStatus.Accepted,
+        BookingStatus.PriceProposed, BookingStatus.PriceApproved
+    };
 
     // GET api/admin/offices?status=Active&search=&page=1&pageSize=20
     [HttpGet]
@@ -179,6 +190,8 @@ public class AdminOfficesController : ControllerBase
     }
 
     // POST api/admin/offices/{id}/suspend   { "reason": "..." }
+    // Refused while the office has paid work (Paid / InProgress). Otherwise the office is suspended
+    // and its unpaid bookings are cancelled in the same save; clients with an upcoming date get an email.
     [HttpPost("{id:guid}/suspend")]
     public async Task<IActionResult> Suspend(Guid id, SuspendOfficeRequest request)
     {
@@ -187,9 +200,32 @@ public class AdminOfficesController : ControllerBase
         if (office.Status == OfficeStatus.Suspended)
             return Conflict(new { message = "This office is already suspended." });
 
+        // 1) Paid work must be finished first: those clients paid and an engineer is assigned
+        var paidDates = await _db.Bookings.AsNoTracking()
+            .Where(b => b.OfficeId == office.Id && PaidWorkStatuses.Contains(b.Status))
+            .OrderBy(b => b.ScheduledDate)
+            .Select(b => b.ScheduledDate)
+            .ToListAsync();
+        if (paidDates.Count > 0)
+            return Conflict(new
+            {
+                message = $"This office has {paidDates.Count} paid inspection(s), the next on {paidDates[0]:yyyy-MM-dd}. They must be completed first.",
+                code = "OFFICE_HAS_ACTIVE_WORK",
+                count = paidDates.Count,
+                nextDate = paidDates[0]
+            });
+
         var reason = request.Reason.Trim();
         var oldStatus = office.Status;
         office.Status = OfficeStatus.Suspended;
+
+        // 2) Cancel the unpaid bookings (tracked: RowVersion protects against a payment at the same moment)
+        var unpaid = await _db.Bookings
+            .Include(b => b.Client)
+            .Where(b => b.OfficeId == office.Id && UnpaidStatuses.Contains(b.Status))
+            .ToListAsync();
+        foreach (var booking in unpaid)
+            BookingWorkflow.Move(_db, booking, BookingStatus.Cancelled, AdminId, "The office was suspended by the platform.");
 
         _db.AuditLogs.Add(new AuditLog
         {
@@ -202,13 +238,40 @@ public class AdminOfficesController : ControllerBase
             CreatedAt = DateTime.UtcNow
         });
 
+        // One save: the office, the cancelled bookings and the log - all or nothing.
+        // If a client pays one of these bookings right now, this throws and the handler returns 409.
         await _db.SaveChangesAsync();
 
         var emailSent = await NotifyOwnerAsync(office,
             "تم تعليق حساب مكتبكم على منصة تفقّد",
             $"مرحباً،\n\nتم تعليق مكتب \"{office.Name}\" على منصة تفقّد، ولن يظهر للعملاء حتى يتم رفع التعليق.\n\nالسبب: {reason}\n\nيمكنكم تسجيل الدخول للاطلاع على بياناتكم، وللاستفسار يرجى التواصل مع إدارة المنصة.\n\nفريق تفقّد");
 
-        return Ok(new { status = office.Status.ToString(), emailSent });
+        // 3) Tell the clients whose inspection day hasn't passed (expired ones were dead already)
+        var today = JordanClock.Today;
+        var clientEmailsSent = 0;
+        foreach (var booking in unpaid.Where(b => b.ScheduledDate >= today))
+        {
+            try
+            {
+                await _email.SendAsync(booking.Client.Email, "إلغاء طلب فحص - تفقّد",
+                    $"مرحباً {booking.Client.FullName}،\n\n" +
+                    $"نعتذر، تم إلغاء طلب الفحص بتاريخ {booking.ScheduledDate:yyyy-MM-dd} لدى \"{office.Name}\" لأن المكتب لم يعد متاحاً على المنصة حالياً.\n" +
+                    "لم يتم خصم أي مبلغ. يمكنك اختيار مكتب آخر من صفحة الشركات.\n\nفريق تفقّد");
+                clientEmailsSent++;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not email client about booking {BookingId} cancelled by suspension", booking.Id);
+            }
+        }
+
+        return Ok(new
+        {
+            status = office.Status.ToString(),
+            emailSent,
+            cancelledBookings = unpaid.Count,
+            clientEmailsSent
+        });
     }
 
     // POST api/admin/offices/{id}/reactivate

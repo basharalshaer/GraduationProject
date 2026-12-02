@@ -182,7 +182,7 @@ The app **refuses to start** with a clear message if `Jwt:Key` is missing or too
 |---|---|---|
 | `Incomplete` | No | Just approved, or missing something |
 | `Active` | **Yes** | Has at least 1 active engineer, at least 1 price, a daily capacity above 0, and at least 1 open working day |
-| `Suspended` | No | Suspended by the admin. The office can log in and view its data, but every change returns 403 |
+| `Suspended` | No | Suspended by the admin, only when the office has no paid work; its unpaid bookings are cancelled (see [Booking rules](#booking-rules)). The office can log in and view its data, but every change returns 403 |
 
 The status switches between `Incomplete` and `Active` **automatically** after every change to prices, schedule or engineers (`OfficeStatusService`). Only the admin moves an office into or out of `Suspended`. Reactivating runs the same rule, so the office goes back to Active only if it is complete.
 
@@ -193,6 +193,47 @@ Every important change writes an `AuditLog` row in the **same database save** as
 ### Bookings
 
 A client can already **create** a booking request (see [Client bookings](#client-bookings--apiclientbookings-client)). It starts as `Requested`, saves a snapshot of the chosen price, writes the first status-history row and emails the office.
+
+### Booking rules
+
+These rules hold on every endpoint that touches bookings, so the client pages, the office pages and the dashboard always agree.
+
+**Paid and unpaid.** `Paid` and `InProgress` are **paid work**: the client has paid and an engineer is assigned. `Requested`, `Accepted`, `PriceProposed` and `PriceApproved` are **unpaid**.
+
+**Expired bookings.** An unpaid booking whose day has passed (Jordan calendar) is *expired*. Nothing can happen to it any more, so it is worked out from the date: there is no status change and no background job.
+
+- It appears in the **closed** tab, with `isExpired: true` in the list and in the details.
+- The client gets `canCancel`, `canApprovePrice` and `canPay` all `false`; the office gets `needsDecision: false`.
+- It does **not** count towards the client's limit of 5 open requests, and not in the office dashboard's `newRequests`.
+- The tab badge counts follow the same rule.
+
+**Office dashboard counts** (`GET /api/office/dashboard` → `bookings`) use the same groups as the tabs of `GET /api/office/orders`:
+
+| Field | What it counts |
+|---|---|
+| `newRequests` | `Requested` + `Accepted`, expired ones excluded |
+| `inProgress` | `Paid` + `InProgress` |
+| `completedThisMonth` | `Completed` bookings whose report was issued since the start of the current Jordan month |
+
+**Suspending an office** (`POST /api/admin/offices/{id}/suspend`):
+
+1. If the office has any **paid work**, the request is refused with **409** `OFFICE_HAS_ACTIVE_WORK` (`count`, `nextDate`). The admin waits until those inspections are completed.
+2. Otherwise the office is suspended and **all its unpaid bookings are cancelled** (history note "The office was suspended by the platform."). The office, the bookings and the audit row are saved together in **one** save. If a client pays one of those bookings at the same moment, the save fails with 409 and nothing changes.
+3. After saving, the owner is emailed, and so is every client whose booking date is today or later. Expired bookings are cancelled quietly. A failed email never fails the request.
+
+**Deactivating an engineer** (`POST /api/office/engineers/{id}/deactivate`) is refused with **409** `ENGINEER_HAS_BOOKINGS` (`count`, `nextDate`) while the engineer has an open inspection (`PriceProposed`, `PriceApproved`, `Paid` or `InProgress`). A deactivated engineer can't log in, and there is no reassign yet, so those inspections must be completed or cancelled first.
+
+**Payment methods** (`POST /api/client/bookings/{id}/pay`): only `card` (the default when none is sent) and `cliq`. The fake gateway's `test-decline` is accepted **only in Development**. Anything else returns **400** `INVALID_PAYMENT_METHOD`.
+
+**Report completeness.** One rule decides when a report can be issued, and the live report (`missing` list) shows the same thing the issue endpoint checks:
+
+| `missing` item | Meaning |
+|---|---|
+| A section's Arabic name | That section isn't rated yet |
+| `NOTES:` + the section's Arabic name | The section is `NeedsMaintenance` or `Bad` but has no note (a problem must be explained) |
+| `SUMMARY` | No summary written |
+
+`POST /api/engineer/inspections/{bookingId}/report/issue` returns **409** `REPORT_INCOMPLETE` with the `missing` list while anything is left.
 
 ### Planned (Person B)
 
@@ -245,7 +286,7 @@ Base URL: `https://localhost:7281/api`. JSON uses camelCase. Enum values are sen
 |---|---|---|
 | GET | `/?status=&search=&page=&pageSize=` | All offices (any status) with `statusCounts` |
 | GET | `/{id}` | Owner, completeness checklist, engineers, last 20 audit rows |
-| POST | `/{id}/suspend` | `{ reason }` (5–500 characters); hides the office and emails the owner |
+| POST | `/{id}/suspend` | `{ reason }` (5–500 characters). Refused with 409 `OFFICE_HAS_ACTIVE_WORK` while the office has paid work; otherwise hides the office, cancels its unpaid bookings and emails the owner and the affected clients. Returns `{ status, emailSent, cancelledBookings, clientEmailsSent }` |
 | POST | `/{id}/reactivate` | Lifts the suspension; Active again only if complete |
 
 ### Admin – audit log – `api/admin/audit-logs` (Admin)
@@ -266,10 +307,10 @@ The office is always taken from the logged-in user's token, never from the reque
 | GET / PUT | `/schedule` | Daily capacity (1–50) and all 7 working days |
 | GET / POST | `/engineers` | List engineers / create one (emails a set-password link) |
 | PUT | `/engineers/{id}` | Edit an engineer |
-| POST | `/engineers/{id}/deactivate` | Deactivate an engineer (they can't log in) |
+| POST | `/engineers/{id}/deactivate` | Deactivate an engineer (they can't log in). Refused with 409 `ENGINEER_HAS_BOOKINGS` while they have an open inspection |
 | POST | `/engineers/{id}/reactivate` | Reactivate an engineer |
 | POST | `/engineers/{id}/resend-activation` | A new set-password link |
-| GET | `/dashboard` | Status, live or not, checklist, counts |
+| GET | `/dashboard` | Status, live or not, checklist, counts, and booking counts (`newRequests`, `inProgress`, `completedThisMonth`) |
 | GET | `/activity` | The office's last 20 audit rows |
 
 ### Public offices – `api/offices` (no login)
@@ -340,6 +381,15 @@ Every error has a JSON body the frontend can read:
 
 - Some errors add a `code` (for example `EMAIL_NOT_VERIFIED`, `NOT_ACTIVATED`).
 - Validation errors use the standard ASP.NET `errors` object.
+- Codes for the [booking rules](#booking-rules):
+
+| Status | `code` | Where | Meaning |
+|---|---|---|---|
+| 409 | `OFFICE_HAS_ACTIVE_WORK` | suspend office | The office has paid inspections (`count`, `nextDate`) |
+| 409 | `ENGINEER_HAS_BOOKINGS` | deactivate engineer | The engineer has open inspections (`count`, `nextDate`) |
+| 400 | `INVALID_PAYMENT_METHOD` | pay | Not `card` or `cliq` |
+| 409 | `REPORT_INCOMPLETE` | issue report | Something is still in `missing` |
+
 - Unexpected errors return **500** with a generic message. Full details appear only in Development (`detail`), and every error is logged with its `traceId`.
 
 | Status | Meaning |

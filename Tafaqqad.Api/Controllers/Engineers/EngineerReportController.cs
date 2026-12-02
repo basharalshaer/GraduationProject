@@ -254,17 +254,9 @@ public class EngineerReportController : EngineerApiController
         if (booking.Status != BookingStatus.InProgress)
             return Conflict(new { message = $"The inspection is {booking.Status}.", code = "NOT_IN_PROGRESS" });
 
-        // 1) Is it complete?
+        // 1) Is it complete? (same rule as the live report in BuildDtoAsync)
         var types = await Db.SectionTypes.AsNoTracking().OrderBy(t => t.SortOrder).ToListAsync();
-        var missing = new List<string>();
-        foreach (var t in types)
-        {
-            var s = report.Sections.FirstOrDefault(x => x.SectionTypeId == t.Id);
-            if (s is null) missing.Add(t.NameAr);
-            else if (s.Rating != SectionRating.Ok && string.IsNullOrWhiteSpace(s.Notes))
-                missing.Add($"NOTES:{t.NameAr}");          // a problem must be explained
-        }
-        if (string.IsNullOrWhiteSpace(report.Summary)) missing.Add("SUMMARY");
+        var missing = FindMissing(types, report.Sections, report.Summary);
 
         if (missing.Count > 0)
             return Conflict(new { message = "The report is not complete yet.", code = "REPORT_INCOMPLETE", missing });
@@ -371,8 +363,7 @@ public class EngineerReportController : EngineerApiController
             .Where(s => types.Any(t => t.Id == s.SectionTypeId))
             .Select(s => (types.First(t => t.Id == s.SectionTypeId).Weight, s.Rating));
 
-        var missing = types.Where(t => !byType.ContainsKey(t.Id)).Select(t => t.NameAr).ToList();
-        if (string.IsNullOrWhiteSpace(report.Summary)) missing.Add("SUMMARY");
+        var missing = FindMissing(types, report.Sections, report.Summary);
 
         return new EngineerReportDto
         {
@@ -407,5 +398,25 @@ public class EngineerReportController : EngineerApiController
                 };
             }).ToList()
         };
+    }
+
+    /// What is still missing before the report can be issued. One rule for the live report
+    /// (GET/PUT, so the page can show it) and for Issue (which refuses while anything is missing):
+    /// - a section that isn't rated  -> its Arabic name
+    /// - a problem without a note     -> "NOTES:" + its Arabic name
+    /// - no summary                   -> "SUMMARY"
+    private static List<string> FindMissing(IEnumerable<SectionType> types,
+        IEnumerable<ReportSection> sections, string? summary)
+    {
+        var missing = new List<string>();
+        foreach (var t in types)
+        {
+            var s = sections.FirstOrDefault(x => x.SectionTypeId == t.Id);
+            if (s is null) missing.Add(t.NameAr);
+            else if (s.Rating != SectionRating.Ok && string.IsNullOrWhiteSpace(s.Notes))
+                missing.Add($"NOTES:{t.NameAr}");          // a problem must be explained
+        }
+        if (string.IsNullOrWhiteSpace(summary)) missing.Add("SUMMARY");
+        return missing;
     }
 }

@@ -14,6 +14,14 @@ public class OfficeEngineersController : OfficeApiController
 {
     private static readonly TimeSpan ActivationLifetime = TimeSpan.FromHours(48);
 
+    /// Bookings where this engineer is assigned and the work isn't finished yet
+    /// (the office accepted, the client may have paid, the inspection may have started).
+    private static readonly BookingStatus[] LiveBookingStatuses =
+    {
+        BookingStatus.PriceProposed, BookingStatus.PriceApproved,
+        BookingStatus.Paid, BookingStatus.InProgress
+    };
+
     private readonly IAuthTokenService _tokens;
     private readonly IAppEmailSender _email;
     private readonly IConfiguration _config;
@@ -144,6 +152,22 @@ public class OfficeEngineersController : OfficeApiController
         if (error is not null) return error;
         if (engineer!.Status == EngineerStatus.Deactivated)
             return Conflict(new { message = "This engineer is already deactivated." });
+
+        // A deactivated engineer can't log in, so nobody could start or report these inspections
+        // (there is no "reassign" yet). They must be completed or cancelled first.
+        var liveDates = await Db.Bookings.AsNoTracking()
+            .Where(b => b.EngineerId == engineer.Id && LiveBookingStatuses.Contains(b.Status))
+            .OrderBy(b => b.ScheduledDate)
+            .Select(b => b.ScheduledDate)
+            .ToListAsync();
+        if (liveDates.Count > 0)
+            return Conflict(new
+            {
+                message = $"This engineer has {liveDates.Count} open inspection(s), the next on {liveDates[0]:yyyy-MM-dd}.",
+                code = "ENGINEER_HAS_BOOKINGS",
+                count = liveDates.Count,
+                nextDate = liveDates[0]
+            });
 
         engineer.Status = EngineerStatus.Deactivated;
         engineer.User.Status = UserStatus.Suspended;          // blocks login
