@@ -50,6 +50,7 @@ public class ClientBookingListItemDto
     public Guid Id { get; set; }
     public string Status { get; set; } = string.Empty;   // Requested, PriceProposed, ...
     public string Tab { get; set; } = string.Empty;      // awaiting-office, awaiting-me, in-progress, completed, closed
+    public bool IsExpired { get; set; }                  // unpaid and its day has passed (shown in "closed")
     public DateOnly ScheduledDate { get; set; }
     public decimal InitialPrice { get; set; }
     public decimal? FinalPrice { get; set; }
@@ -87,6 +88,7 @@ public class ClientBookingDetailsDto
     public Guid Id { get; set; }
     public string Status { get; set; } = string.Empty;
     public string Tab { get; set; } = string.Empty;
+    public bool IsExpired { get; set; }                  // unpaid and its day has passed: no actions
     public bool CanCancel { get; set; }
     public bool CanApprovePrice { get; set; }   // PriceProposed: show "approve price"
     public bool CanPay { get; set; }            // PriceApproved: show "pay"
