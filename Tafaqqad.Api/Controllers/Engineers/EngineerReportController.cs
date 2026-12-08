@@ -18,13 +18,15 @@ public class EngineerReportController : EngineerApiController
 
     private readonly IFileStorage _files;
     private readonly IAppEmailSender _email;
+    private readonly IReportPdfService _pdf;   // C1c
     private readonly ILogger<EngineerReportController> _logger;
 
     public EngineerReportController(AppDbContext db, IFileStorage files, IAppEmailSender email,
-        ILogger<EngineerReportController> logger) : base(db)
+        IReportPdfService pdf, ILogger<EngineerReportController> logger) : base(db)
     {
         _files = files;
         _email = email;
+        _pdf = pdf;
         _logger = logger;
     }
 
@@ -291,6 +293,17 @@ public class EngineerReportController : EngineerApiController
 
         // All of the above together, or none of it. RowVersion stops a double issue.
         await Db.SaveChangesAsync();
+
+        // C1c: build the PDF now so the first download is instant. The report is already issued and
+        // saved, so a failure here only logs; the download endpoint creates the file when asked.
+        try
+        {
+            await _pdf.EnsurePdfAsync(report.Id);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not create the PDF of report {ReportNo} at issue time", report.ReportNo);
+        }
 
         try
         {
