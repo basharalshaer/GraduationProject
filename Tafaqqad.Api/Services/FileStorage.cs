@@ -7,6 +7,9 @@ public interface IFileStorage
     void DeleteFolder(string folder);
     string? ResolvePath(string relativePath);
     void DeleteFile(string relativePath);
+
+    // C1c: saves ready-made bytes (e.g. a generated PDF) as Uploads/{folder}/{fileName}
+    Task<string> SaveBytesAsync(byte[] data, string folder, string fileName);
 }
 
 public class LocalFileStorage : IFileStorage
@@ -28,6 +31,23 @@ public class LocalFileStorage : IFileStorage
         await file.CopyToAsync(stream);
 
         return $"{folder}/{name}";
+    }
+
+    // C1c: the caller picks a safe file name; the file is written to a temp name first and then
+    // moved into place, so a reader never sees a half-written PDF
+    public async Task<string> SaveBytesAsync(byte[] data, string folder, string fileName)
+    {
+        if (Path.GetFileName(fileName) != fileName)
+            throw new ArgumentException("The file name must not contain a path.", nameof(fileName));
+
+        var dir = Path.Combine(_root, folder);
+        Directory.CreateDirectory(dir);
+
+        var tempPath = Path.Combine(dir, $"{Guid.NewGuid():N}.tmp");
+        await File.WriteAllBytesAsync(tempPath, data);
+        File.Move(tempPath, Path.Combine(dir, fileName), overwrite: true);
+
+        return $"{folder}/{fileName}";
     }
 
     public void DeleteFolder(string folder)

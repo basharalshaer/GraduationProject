@@ -75,6 +75,7 @@ builder.Services.AddScoped<IOtpService, OtpService>();
 builder.Services.AddScoped<OfficeStatusService>();
 builder.Services.AddSingleton<IAppEmailSender, ConsoleEmailSender>();
 builder.Services.AddSingleton<IFileStorage, LocalFileStorage>();
+builder.Services.AddScoped<IReportPdfService, ReportPdfService>();   // C1c
 builder.Services.AddSingleton<IPaymentGateway, FakePaymentGateway>();   // swap for a real gateway later
 
 builder.Services.AddExceptionHandler<Tafaqqad.Api.Infrastructure.GlobalExceptionHandler>();
