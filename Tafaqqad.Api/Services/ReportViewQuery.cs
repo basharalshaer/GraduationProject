@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Tafaqqad.Api.Data;
 using Tafaqqad.Api.Dtos;
 using Tafaqqad.Api.Models.Entities;
+using Tafaqqad.Api.Models.Enums;
 
 namespace Tafaqqad.Api.Services;
 
@@ -57,6 +58,7 @@ public static class ReportViewQuery
             Status = r.Status.ToString(),
             OverallScore = r.OverallScore,
             IssuedAt = r.IssuedAt,
+            PdfUrl = r.Status == ReportStatus.Issued ? $"/api/reports/{r.Id}/pdf" : null,
             Summary = r.Summary,
             InspectionDate = r.InspectionDate,
             OfficeName = r.OfficeName,

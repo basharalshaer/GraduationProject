@@ -10,6 +10,8 @@ public class ReportViewDto
     public string Status { get; set; } = string.Empty;       // Draft or Issued
     public int? OverallScore { get; set; }                   // calculated on every save, so a draft may already have a score
     public DateTime? IssuedAt { get; set; }
+    public string? PdfUrl { get; set; }
+
     public string? Summary { get; set; }
     public DateOnly InspectionDate { get; set; }
     public string OfficeName { get; set; } = string.Empty;
