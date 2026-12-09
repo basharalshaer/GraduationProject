@@ -201,6 +201,8 @@ public class AppDbContext : DbContext
         b.Entity<Review>(e =>
         {
             e.ToTable(t => t.HasCheckConstraint("CK_Review_Rating", "[Rating] BETWEEN 1 AND 5"));
+            e.Property(x => x.Comment).HasMaxLength(1000);       // C2
+            e.Property(x => x.ReviewerName).HasMaxLength(150);   // C2
             e.HasOne(x => x.Booking).WithOne(x => x.Review).HasForeignKey<Review>(x => x.BookingId);
             e.HasIndex(x => x.BookingId).IsUnique();
             e.HasOne(x => x.Client).WithMany().HasForeignKey(x => x.ClientId);

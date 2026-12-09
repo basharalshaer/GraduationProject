@@ -14,6 +14,7 @@ public class Review
     public Office Office { get; set; } = null!;
 
     public int Rating { get; set; }            // 1 to 5
-    public string? Comment { get; set; }
+    public string? Comment { get; set; }       // up to 1000 characters
+    public string? ReviewerName { get; set; }  // the name the client chose to show publicly; null = anonymous
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
