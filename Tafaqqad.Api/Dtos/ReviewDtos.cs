@@ -25,3 +25,19 @@ public class ReviewDto
     public string? ReviewerName { get; set; }   // null = the client chose to stay anonymous
     public DateTime CreatedAt { get; set; }
 }
+
+/// What the public sees of a review. No booking id and no client id on purpose.
+public class PublicReviewDto
+{
+    public Guid Id { get; set; }
+    public int Rating { get; set; }
+    public string? Comment { get; set; }
+    public string? ReviewerName { get; set; }   // null = anonymous
+    public DateTime CreatedAt { get; set; }
+}
+
+public class PublicReviewListResponse : PagedResult<PublicReviewDto>
+{
+    public decimal RatingAvg { get; set; }
+    public int RatingCount { get; set; }
+}
