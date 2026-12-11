@@ -92,6 +92,7 @@ public class ClientBookingDetailsDto
     public bool CanCancel { get; set; }
     public bool CanApprovePrice { get; set; }   // PriceProposed: show "approve price"
     public bool CanPay { get; set; }            // PriceApproved: show "pay"
+    public bool CanReview { get; set; }         // C2c: Completed and not reviewed yet: show "rate the office"
     public DateOnly ScheduledDate { get; set; }
     public decimal InitialPrice { get; set; }
     public decimal? FinalPrice { get; set; }
@@ -104,6 +105,7 @@ public class ClientBookingDetailsDto
     public BookingEngineerDto? Engineer { get; set; }        // after the office assigns one
     public BookingPaymentDto? Payment { get; set; }          // after paying
     public BookingReportSummaryDto? Report { get; set; }     // only once issued
+    public ReviewDto? Review { get; set; }                   // C2c: the client's own review, once written
     public List<BookingHistoryItemDto> History { get; set; } = new();
 }
 
