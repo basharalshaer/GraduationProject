@@ -368,6 +368,9 @@ public class ClientBookingsController : ClientApiController
                 Report = x.Report != null && x.Report.Status == ReportStatus.Issued
                     ? new { x.Report.ReportNo, x.Report.OverallScore, x.Report.IssuedAt }
                     : null,
+                Review = x.Review == null
+                    ? null
+                    : new { x.Review.Id, x.Review.Rating, x.Review.Comment, x.Review.ReviewerName, x.Review.CreatedAt },   // C2c
                 History = x.StatusHistory
                     .OrderBy(h => h.ChangedAt)
                     .Select(h => new { h.FromStatus, h.ToStatus, Role = h.ChangedByUser.Role, h.ChangedAt, h.Note })
@@ -389,6 +392,7 @@ public class ClientBookingsController : ClientApiController
             CanCancel = OpenStatuses.Contains(b.Status) && !expired,
             CanApprovePrice = b.Status == BookingStatus.PriceProposed && !expired,
             CanPay = b.Status == BookingStatus.PriceApproved && !expired,
+            CanReview = b.Status == BookingStatus.Completed && b.Review is null,   // C2c
             ScheduledDate = b.ScheduledDate,
             InitialPrice = b.InitialPrice,
             FinalPrice = b.FinalPrice,
@@ -434,6 +438,15 @@ public class ClientBookingsController : ClientApiController
                 ReportNo = b.Report.ReportNo,
                 OverallScore = b.Report.OverallScore,
                 IssuedAt = b.Report.IssuedAt
+            },
+            Review = b.Review is null ? null : new ReviewDto   // C2c
+            {
+                Id = b.Review.Id,
+                BookingId = b.Id,
+                Rating = b.Review.Rating,
+                Comment = b.Review.Comment,
+                ReviewerName = b.Review.ReviewerName,
+                CreatedAt = b.Review.CreatedAt
             },
             History = b.History.Select(h => new BookingHistoryItemDto
             {
