@@ -28,6 +28,53 @@ public class AdminReviewsController : ControllerBase
     private Guid AdminId =>
         Guid.Parse(User.FindFirstValue("sub") ?? User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
+    /// <summary>All reviews for the admin, newest first. Filter by office or by "has a comment".</summary>
+    /// <param name="officeId">Only this office's reviews.</param>
+    /// <param name="hasComment">true = only reviews with a comment, false = only reviews without one (or hidden).</param>
+    /// <param name="page">Page number, starting at 1.</param>
+    /// <param name="pageSize">Items per page (1–100).</param>
+    [HttpGet]
+    public async Task<IActionResult> List([FromQuery] Guid? officeId, [FromQuery] bool? hasComment,
+        [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
+    {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 100);
+
+        var q = _db.Reviews.AsNoTracking().AsQueryable();
+        if (officeId is not null) q = q.Where(r => r.OfficeId == officeId);
+        if (hasComment == true) q = q.Where(r => r.Comment != null);
+        if (hasComment == false) q = q.Where(r => r.Comment == null);
+
+        var total = await q.CountAsync();
+
+        var items = await q
+            .OrderByDescending(r => r.CreatedAt)
+            .ThenBy(r => r.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(r => new AdminReviewListItemDto
+            {
+                Id = r.Id,
+                BookingId = r.BookingId,
+                OfficeId = r.OfficeId,
+                OfficeName = r.Office.Name,
+                ClientEmail = r.Client.Email,
+                Rating = r.Rating,
+                Comment = r.Comment,
+                ReviewerName = r.ReviewerName,
+                CreatedAt = r.CreatedAt
+            })
+            .ToListAsync();
+
+        return Ok(new PagedResult<AdminReviewListItemDto>
+        {
+            Total = total,
+            Page = page,
+            PageSize = pageSize,
+            Items = items
+        });
+    }
+
     /// <summary>Hides the comment of a review (the stars stay). Used after an office reports an abusive comment.</summary>
     /// <remarks>
     /// The change, the admin and the reason are written to the audit log (action ReviewCommentHidden).
