@@ -1,0 +1,222 @@
+﻿using System.Globalization;
+using QuestPDF.Drawing;
+using QuestPDF.Fluent;
+using QuestPDF.Helpers;
+using QuestPDF.Infrastructure;
+using Tafaqqad.Api.Dtos;
+using Tafaqqad.Api.Infrastructure;
+
+namespace Tafaqqad.Api.Services;
+
+/// Draws an issued report as an Arabic (right to left) PDF.
+/// Pure drawing: no database. The only files it reads are the photo paths it is given.
+public static class ReportPdfBuilder
+{
+    private static readonly Color Brand = Color.FromHex("#0d6e75");
+    private static readonly Color Muted = Colors.Grey.Darken1;
+    private static readonly Color LineColor = Colors.Grey.Lighten2;
+
+    private static readonly object ReadyLock = new();
+    private static bool _ready;
+
+    public static byte[] Build(ReportViewDto r, IReadOnlyDictionary<Guid, string> photoPaths)
+    {
+        EnsureReady();
+
+        return Document.Create(doc =>
+        {
+            doc.Page(page =>
+            {
+                page.Size(PageSizes.A4);
+                page.Margin(36);
+                page.DefaultTextStyle(x => x.FontFamily("Cairo").FontSize(11));
+
+                page.Header().ContentFromRightToLeft().BorderBottom(2).BorderColor(Brand).PaddingBottom(8).Row(row =>
+                {
+                    row.RelativeItem().Column(c =>
+                    {
+                        c.Item().Text("تفقّد").FontSize(22).Bold().FontColor(Brand);
+                        c.Item().Text("تقرير فحص عقار").FontSize(12).FontColor(Muted);
+                    });
+                    row.AutoItem().AlignLeft().Text(r.ReportNo).FontSize(12).Bold();
+                });
+
+                page.Content().ContentFromRightToLeft().PaddingVertical(12).Column(col =>
+                {
+                    col.Spacing(12);
+
+                    col.Item().Element(c => InfoBlock(c, r));
+                    col.Item().Element(c => ScoreBlock(c, r));
+
+                    if (!string.IsNullOrWhiteSpace(r.Summary))
+                        col.Item().Element(c => SummaryBlock(c, r.Summary));
+
+                    col.Item().Text("تفاصيل الفحص").FontSize(14).Bold().FontColor(Brand);
+                    foreach (var section in r.Sections)
+                        col.Item().Element(c => SectionBlock(c, section, photoPaths));
+                });
+
+                page.Footer().ContentFromRightToLeft().DefaultTextStyle(x => x.FontSize(9).FontColor(Muted)).Row(row =>
+                {
+                    row.RelativeItem().Text("أعدّ هذا التقرير المهندس المسؤول عن الفحص، وهو المسؤول عن التقييم الفني.");
+                    row.AutoItem().Text(t =>
+                    {
+                        t.CurrentPageNumber();
+                        t.Span("/");
+                        t.TotalPages();
+                    });
+                });
+            });
+        }).GeneratePdf();
+    }
+
+    // ---------- blocks ----------
+
+    private static void InfoBlock(IContainer c, ReportViewDto r)
+    {
+        c.Border(1).BorderColor(LineColor).Padding(10).Column(col =>
+        {
+            col.Spacing(4);
+            Line(col, "المكتب", r.OfficeName);
+            Line(col, "المهندس", $"{r.EngineerName} ({r.EngineerSpecialty})");
+            Line(col, "تاريخ الفحص", r.InspectionDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            if (r.IssuedAt is DateTime issued)
+                Line(col, "تاريخ إصدار التقرير", JordanDay(issued).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            Line(col, "العقار", PropertyDetails(r.Property));
+            Line(col, "العنوان", r.Property.Address);
+        });
+    }
+
+    private static void ScoreBlock(IContainer c, ReportViewDto r)
+    {
+        var score = r.OverallScore ?? 0;
+        c.Background(Colors.Grey.Lighten4).Padding(12).Row(row =>
+        {
+            row.RelativeItem().AlignMiddle().Text("التقييم العام").FontSize(14).Bold();
+            row.AutoItem().Text($"{score}/100").FontSize(26).Bold().FontColor(ScoreColor(score));
+        });
+    }
+
+    private static void SummaryBlock(IContainer c, string summary)
+    {
+        c.Column(col =>
+        {
+            col.Spacing(4);
+            col.Item().Text("ملخص المهندس").FontSize(13).Bold();
+            col.Item().Text(summary);
+        });
+    }
+
+    private static void SectionBlock(IContainer c, ReportSectionDto s, IReadOnlyDictionary<Guid, string> photoPaths)
+    {
+        var (label, color) = RatingStyle(s.Rating);
+
+        c.Border(1).BorderColor(LineColor).Padding(10).Column(col =>
+        {
+            col.Spacing(6);
+
+            col.Item().Row(row =>
+            {
+                row.RelativeItem().Text(s.NameAr).FontSize(13).Bold();
+                row.AutoItem().Background(color).PaddingHorizontal(8).PaddingVertical(2)
+                    .Text(label).Bold().FontColor(Colors.White);
+            });
+
+            if (!string.IsNullOrWhiteSpace(s.Notes))
+                col.Item().Text(s.Notes);
+
+            // Only photos whose file is really there (a missing file is skipped, never fails the PDF)
+            var shown = s.Photos.Where(p => photoPaths.ContainsKey(p.Id)).ToList();
+            foreach (var chunk in shown.Chunk(3))
+            {
+                col.Item().Row(row =>
+                {
+                    row.Spacing(8);
+                    foreach (var p in chunk)
+                    {
+                        row.RelativeItem().Column(pc =>
+                        {
+                            pc.Item().Height(110).Image(photoPaths[p.Id]).FitArea();
+                            if (!string.IsNullOrWhiteSpace(p.Caption))
+                                pc.Item().Text(p.Caption).FontSize(9).FontColor(Muted);
+                        });
+                    }
+                    for (var i = chunk.Length; i < 3; i++) row.RelativeItem();   // keeps every photo the same width
+                });
+            }
+        });
+    }
+
+    // ---------- helpers ----------
+
+    private static void Line(ColumnDescriptor col, string label, string value) =>
+        col.Item().Text(t =>
+        {
+            t.Span($"{label}: ").Bold();
+            t.Span(value);
+        });
+
+    private static string PropertyDetails(BookingPropertyDto p)
+    {
+        var parts = new List<string> { $"{PropertyTypeAr(p.Type)} {Num(p.AreaM2)} م²" };
+        if (p.Floor is int floor) parts.Add($"الطابق {Num(floor)}");
+        if (p.Bedrooms is int beds) parts.Add($"{Num(beds)} غرف نوم");
+        if (p.Bathrooms is int baths) parts.Add($"{Num(baths)} حمامات");
+        if (p.BuildingAge is int age) parts.Add($"عمر المبنى {Num(age)} سنة");
+        if (p.HasParking) parts.Add("موقف سيارات");
+        if (p.HasElevator) parts.Add("مصعد");
+        return string.Join("، ", parts);
+    }
+
+    private static string PropertyTypeAr(string type) => type switch
+    {
+        "Apartment" => "شقة",
+        "Villa" => "فيلا",
+        "Commercial" => "عقار تجاري",
+        "Land" => "أرض",
+        _ => type
+    };
+
+    // Same words as the engineer's screen in the frontend
+    private static (string Label, Color Color) RatingStyle(string? rating) => rating switch
+    {
+        "Ok" => ("سليم", Color.FromHex("#10b981")),
+        "NeedsMaintenance" => ("يحتاج صيانة", Color.FromHex("#f59e0b")),
+        "Bad" => ("حالة سيئة", Color.FromHex("#ef4444")),
+        _ => ("غير مقيّم", Colors.Grey.Medium)
+    };
+
+    private static Color ScoreColor(int score) =>
+        score >= 75 ? Color.FromHex("#10b981")
+        : score >= 50 ? Color.FromHex("#f59e0b")
+        : Color.FromHex("#ef4444");
+
+    // Invariant culture: the digits stay 0-9 whatever the server's language is
+    private static string Num(decimal v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+    private static string Num(int v) => v.ToString(CultureInfo.InvariantCulture);
+
+    /// The Jordan calendar day of a UTC moment, using only JordanClock's public API.
+    private static DateOnly JordanDay(DateTime utc)
+    {
+        var day = DateOnly.FromDateTime(utc);
+        return JordanClock.StartOfDayUtc(day.AddDays(1)) <= utc ? day.AddDays(1) : day;
+    }
+
+    // License + fonts: once per process, before the first document
+    private static void EnsureReady()
+    {
+        if (_ready) return;
+        lock (ReadyLock)
+        {
+            if (_ready) return;
+
+            QuestPDF.Settings.License = LicenseType.Community;
+
+            var fontsDir = Path.Combine(AppContext.BaseDirectory, "Assets", "Fonts");
+            FontManager.RegisterFontFromFile(Path.Combine(fontsDir, "Cairo-Regular.ttf"));
+            FontManager.RegisterFontFromFile(Path.Combine(fontsDir, "Cairo-Bold.ttf"));
+
+            _ready = true;
+        }
+    }
+}
