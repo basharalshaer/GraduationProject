@@ -1,4 +1,5 @@
 ﻿using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -35,8 +36,13 @@ public static class TestData
     public static Task<User> AddClientAsync(this TafaqqadFactory factory, string fullName = "Sara Ahmad") =>
         factory.AddUserAsync(UserRole.Client, fullName);
 
-    /// An active office with its own owner account.
-    public static async Task<Office> AddOfficeAsync(this TafaqqadFactory factory)
+    /// The admin account the app seeded when it started.
+    public static Task<User> GetAdminAsync(this TafaqqadFactory factory) =>
+        factory.QueryAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Email == TafaqqadFactory.AdminEmail));
+
+    /// An office with its own owner account (active unless told otherwise).
+    public static async Task<Office> AddOfficeAsync(
+        this TafaqqadFactory factory, OfficeStatus status = OfficeStatus.Active)
     {
         var owner = await factory.AddUserAsync(UserRole.Office, "Office Owner");
         var office = new Office
@@ -47,7 +53,7 @@ public static class TestData
             LicenseNo = "LIC-" + Guid.NewGuid().ToString("N")[..12],
             City = "Amman",
             DailyCapacity = 5,
-            Status = OfficeStatus.Active
+            Status = status
         };
 
         using var scope = factory.Services.CreateScope();
@@ -56,6 +62,9 @@ public static class TestData
         await db.SaveChangesAsync();
         return office;
     }
+
+    public static Task<User> OwnerOfAsync(this TafaqqadFactory factory, Office office) =>
+        factory.QueryAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == office.OwnerUserId));
 
     /// A booking (with its property) in the given status. Added directly, without going through the workflow.
     public static async Task<Booking> AddBookingAsync(
@@ -86,6 +95,18 @@ public static class TestData
         db.Bookings.Add(booking);
         await db.SaveChangesAsync();
         return booking;
+    }
+
+    /// A completed booking plus a review sent through the real API (so the office rating is updated too).
+    public static async Task<Review> AddReviewAsync(
+        this TafaqqadFactory factory, User client, Office office, int rating,
+        string? comment = null, string nameDisplay = "Anonymous")
+    {
+        var booking = await factory.AddBookingAsync(client, office, BookingStatus.Completed);
+        var response = await factory.CreateClientFor(client).PostAsJsonAsync(
+            $"/api/client/bookings/{booking.Id}/review", new { rating, comment, nameDisplay });
+        response.EnsureSuccessStatusCode();
+        return await factory.QueryAsync(db => db.Reviews.AsNoTracking().SingleAsync(r => r.BookingId == booking.Id));
     }
 
     /// An HTTP client that sends this user's token, made by the app's own token service (no login call).
