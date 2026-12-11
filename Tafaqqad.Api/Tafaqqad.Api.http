@@ -1,6 +1,204 @@
-@Tafaqqad.Api_HostAddress = http://localhost:5101
+# Tafaqqad API: requests to try the main flows from Visual Studio (open this file, pick the "dev" environment).
+#
+# SETUP (once)
+#   1. The API must be running: https profile, https://localhost:7281 (see README, "Run the API").
+#   2. Create the file http-client.env.json.user next to this file (it is NOT committed) with your own accounts:
+#        { "dev": { "adminEmail": "...", "adminPassword": "...",
+#                   "clientEmail": "...", "clientPassword": "...",
+#                   "officeEmail": "...", "officePassword": "..." } }
+#      Never put passwords in this file or in http-client.env.json, and never git add the .user file.
+#   3. Run the three "login" requests first. Their tokens are used by the requests below.
+#
+# Login is limited to 10 attempts per 5 minutes per IP, so don't send the login requests again and again.
+# The ids below (officeId, officePriceId, ...) are examples: replace them with ids from your own database.
 
-GET {{Tafaqqad.Api_HostAddress}}/api/offices
+@officeId = 00000000-0000-0000-0000-000000000000
+@officePriceId = 00000000-0000-0000-0000-000000000000
+@scheduledDate = 2026-12-20
+@completedBookingId = 00000000-0000-0000-0000-000000000000
+@reviewId = 00000000-0000-0000-0000-000000000000
+
+
+### ---------------------------------------------------------------
+### 1. Login (run these first)
+### ---------------------------------------------------------------
+
+# @name adminLogin
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{adminEmail}}",
+  "password": "{{adminPassword}}"
+}
+
+###
+
+# @name clientLogin
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{clientEmail}}",
+  "password": "{{clientPassword}}"
+}
+
+###
+
+# @name officeLogin
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{officeEmail}}",
+  "password": "{{officePassword}}"
+}
+
+###
+
+# The current user (checks that a token works)
+GET {{host}}/api/auth/me
+Authorization: Bearer {{clientLogin.response.body.$.token}}
+
+
+### ---------------------------------------------------------------
+### 2. Public offices (no login)
+### ---------------------------------------------------------------
+
+GET {{host}}/api/offices
 Accept: application/json
+
+###
+
+# Details of one office: copy an id from "prices" into @officePriceId above
+GET {{host}}/api/offices/{{officeId}}
+Accept: application/json
+
+
+### ---------------------------------------------------------------
+### 3. Client: book an inspection
+### ---------------------------------------------------------------
+
+# @name createBooking
+# The date must be from tomorrow up to 60 days ahead, on a day the office is open.
+POST {{host}}/api/client/bookings
+Authorization: Bearer {{clientLogin.response.body.$.token}}
+Content-Type: application/json
+
+{
+  "officeId": "{{officeId}}",
+  "officePriceId": "{{officePriceId}}",
+  "scheduledDate": "{{scheduledDate}}",
+  "property": {
+    "areaM2": 120,
+    "floor": 2,
+    "bedrooms": 3,
+    "bathrooms": 2,
+    "buildingAge": 5,
+    "hasElevator": true,
+    "hasParking": false,
+    "address": "Abdoun, Amman",
+    "lat": null,
+    "lng": null
+  }
+}
+
+###
+
+# The client's bookings
+GET {{host}}/api/client/bookings
+Authorization: Bearer {{clientLogin.response.body.$.token}}
+
+###
+
+# The booking created above (status, history, canCancel, canReview, ...)
+GET {{host}}/api/client/bookings/{{createBooking.response.body.$.id}}
+Authorization: Bearer {{clientLogin.response.body.$.token}}
+
+###
+
+# Cancel the booking created above
+POST {{host}}/api/client/bookings/{{createBooking.response.body.$.id}}/cancel
+Authorization: Bearer {{clientLogin.response.body.$.token}}
+Content-Type: application/json
+
+{
+  "reason": "Changed my mind"
+}
+
+
+### ---------------------------------------------------------------
+### 4. From "Requested" to "Completed"
+### ---------------------------------------------------------------
+# These steps have their own bodies and roles, so use Swagger for them, in this order:
+#   office: accept the order (engineer and price)  ->  client: approve the price and pay
+#   ->  engineer: start the inspection, rate every section, write the summary, issue the report.
+# The booking is Completed once the report is issued.
+# To find a completed booking for section 5, run in SSMS:
+#   SELECT TOP 5 Id, ClientId, OfficeId FROM Bookings WHERE Status = 'Completed';
+# and put the id in @completedBookingId at the top. Use the client that owns it in the login above.
+
+
+### ---------------------------------------------------------------
+### 5. Reviews
+### ---------------------------------------------------------------
+
+# The client reviews a completed booking (once). nameDisplay: FirstName, FullName or Anonymous.
+POST {{host}}/api/client/bookings/{{completedBookingId}}/review
+Authorization: Bearer {{clientLogin.response.body.$.token}}
+Content-Type: application/json
+
+{
+  "rating": 5,
+  "comment": "Professional and on time.",
+  "nameDisplay": "FirstName"
+}
+
+###
+
+# canReview becomes false and "review" is filled
+GET {{host}}/api/client/bookings/{{completedBookingId}}
+Authorization: Bearer {{clientLogin.response.body.$.token}}
+
+###
+
+# Public list (no login): newest first, pageSize 1-50
+GET {{host}}/api/offices/{{officeId}}/reviews?page=1&pageSize=10
+Accept: application/json
+
+###
+
+# The office's own reviews
+GET {{host}}/api/office/reviews
+Authorization: Bearer {{officeLogin.response.body.$.token}}
+
+
+### ---------------------------------------------------------------
+### 6. Admin: review moderation
+### ---------------------------------------------------------------
+
+# @name adminReviews
+# All reviews. Filters are optional: officeId, hasComment (true or false), page, pageSize (1-100)
+GET {{host}}/api/admin/reviews?hasComment=true&page=1&pageSize=20
+Authorization: Bearer {{adminLogin.response.body.$.token}}
+
+###
+
+# Hide an abusive comment (the stars stay). Both the client and the office are emailed
+# and an audit row "ReviewCommentHidden" is written. It cannot be undone.
+# Put the id of the review (not of the booking) in @reviewId at the top: it is "id" in the list above.
+POST {{host}}/api/admin/reviews/{{reviewId}}/hide-comment
+Authorization: Bearer {{adminLogin.response.body.$.token}}
+Content-Type: application/json
+
+{
+  "reason": "Contains an insult"
+}
+
+###
+
+# The audit log shows the hide (action: ReviewCommentHidden)
+GET {{host}}/api/admin/audit-logs?action=ReviewCommentHidden
+Authorization: Bearer {{adminLogin.response.body.$.token}}
 
 ###

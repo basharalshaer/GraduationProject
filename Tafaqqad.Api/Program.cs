@@ -250,3 +250,5 @@ app.Run();
 
 static string ClientIp(HttpContext http) =>
     http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+public partial class Program { }   // C4b: lets the integration tests start the app

@@ -14,9 +14,10 @@ This repository is the **ASP.NET Core Web API**. The React frontend (Vite, Arabi
 4. [How the system works](#how-the-system-works)
 5. [API reference](#api-reference)
 6. [Errors, limits and security](#errors-limits-and-security)
-7. [Project structure](#project-structure)
-8. [Troubleshooting](#troubleshooting)
-9. [Team](#team)
+7. [Tests](#tests)
+8. [Project structure](#project-structure)
+9. [Troubleshooting](#troubleshooting)
+10. [Team](#team)
 
 ---
 
@@ -31,6 +32,8 @@ This repository is the **ASP.NET Core Web API**. The React frontend (Vite, Arabi
 | API docs | Swagger UI (Swashbuckle), with an **Authorize** button for the JWT |
 | Email | `ConsoleEmailSender`: emails are printed to the log during development |
 | Files | `LocalFileStorage`: uploads are saved in a private `Uploads/` folder |
+| PDF | QuestPDF with the Cairo font. It is used under the QuestPDF Community License for this educational project; check the license again before any commercial use |
+| Tests | xUnit and `WebApplicationFactory`: integration tests on a real SQL Server database (see [Tests](#tests)) |
 | Frontend | React 19 + Vite + react-router (separate project) |
 
 ---
@@ -95,6 +98,8 @@ This creates `TafaqqadDb` in LocalDB with all tables. When the app first starts,
 
 Command-line alternative: `dotnet ef database update` (needs `dotnet tool install --global dotnet-ef`).
 
+**After every `git pull` that brings a new file in `Migrations/`, run `Update-Database` again.** Without it the API fails with errors such as `Invalid column name` (for example, the reviews change adds `ReviewerName` to `Reviews`).
+
 ### 5. Run the API
 
 Press **Ctrl+F5** (or **F5** to debug) with the **https** profile.
@@ -153,7 +158,7 @@ Email is not really sent during development. OTP codes, set-password links and r
 |---|---|
 | `Jwt:Key` | At least 32 characters |
 | `Seed:AdminEmail` | First admin's email |
-| `Seed:AdminPassword` | First admin's password |
+| `Seed:AdminPassword` | First admin's password. Use a strong, unique value, and change it before the API runs anywhere other than your own machine |
 
 ### Startup checks
 
@@ -188,7 +193,7 @@ The status switches between `Incomplete` and `Active` **automatically** after ev
 
 ### Audit log
 
-Every important change writes an `AuditLog` row in the **same database save** as the change: request approved or rejected, prices, capacity, engineers added or deactivated, the office going live, suspensions. The admin can search it, and it can't be edited or deleted.
+Every important change writes an `AuditLog` row in the **same database save** as the change: request approved or rejected, prices, capacity, engineers added or deactivated, the office going live, suspensions. The admin can search it, and it can't be edited or deleted. Hiding a review comment writes a `ReviewCommentHidden` row that keeps the hidden text in `OldValue`.
 
 ### Bookings
 
@@ -235,9 +240,27 @@ These rules hold on every endpoint that touches bookings, so the client pages, t
 
 `POST /api/engineer/inspections/{bookingId}/report/issue` returns **409** `REPORT_INCOMPLETE` with the `missing` list while anything is left.
 
-### Planned (Person B)
+### Reviews
 
-Listing and following bookings, price approval and payment, the inspection report (5 weighted sections with photos, an AI-assisted summary), and reviews. The tables already exist; the endpoints are in progress.
+A client can review a booking **once**, after it is `Completed`.
+
+- Only the client who owns the booking can review it. Someone else's booking gives 404.
+- The rating is a whole number from 1 to 5. The comment is optional, up to 1000 characters.
+- `nameDisplay` chooses how the reviewer appears: `FirstName`, `FullName` or `Anonymous`. The name is saved with the review, so changing a profile later doesn't change old reviews. An anonymous review has `reviewerName: null`.
+- The public list and the office list never return the booking id, the client id or the client's email, so an anonymous client can't be identified.
+- The office's `ratingAvg` and `ratingCount` are stored and recomputed on every new review. A database lock per office stops two reviews that arrive together from losing an update, and a unique index on the booking stops a double review.
+- A review can't be edited or deleted. If a comment is abusive, the office contacts the admin, who can **hide the comment**. The text is removed, the **stars stay** (so the average doesn't change), the old text is kept in the audit log, and both the client and the office are emailed. The office email doesn't name the client.
+- `GET /api/client/bookings/{id}` returns `canReview` (true for a completed booking without a review) and, after reviewing, the `review`.
+
+### Status of Person B's part
+
+Done: bookings (list, details, cancel, price approval, payment), the office orders (list, details, accept with engineer and price, reject), the engineer inspections and the live report (sections, photos, issue), and reviews. Swagger lists every route.
+
+Still open:
+
+- The report view for the client and the office, and the PDF of an issued report (in review).
+- The AI-assisted summary and QR codes (phase 2, not started).
+- Refunds after payment (the team has not decided yet).
 
 ---
 
@@ -367,6 +390,33 @@ Body:
 | 409 | `FULLY_BOOKED` | The office has no place left that day |
 | 409 | `SLOT_BUSY` | Too many people are booking that day; try again |
 
+### Reviews
+
+| Method | Route | Who | Purpose |
+|---|---|---|---|
+| POST | `/api/client/bookings/{bookingId}/review` | Client | Review a completed booking (see the body below) |
+| GET | `/api/offices/{officeId}/reviews?page=&pageSize=` | public | Reviews of an **Active** office, newest first. `pageSize` is 1–50 (default 10). An office that isn't Active gives 404 |
+| GET | `/api/office/reviews` | Office | The office's own reviews, same shape as the public list |
+| GET | `/api/admin/reviews?officeId=&hasComment=&page=&pageSize=` | Admin | All reviews, with the client's email and the office name. `pageSize` is 1–100 (default 20) |
+| POST | `/api/admin/reviews/{id}/hide-comment` | Admin | `{ "reason": "..." }` (5–500 characters). Hides the comment and keeps the stars. Returns `{ id, officeId, rating, commentHidden, clientEmailSent, officeEmailSent, message }` |
+
+Body of the client review:
+
+```json
+{ "rating": 5, "comment": "Professional and on time.", "nameDisplay": "FirstName" }
+```
+
+`comment` and `nameDisplay` are optional. **201** returns the saved review. The public and office lists return `{ total, page, pageSize, items, ratingAvg, ratingCount }`, where each item is `{ id, rating, comment, reviewerName, createdAt }`. `comment` and `reviewerName` can be `null` (no comment, anonymous, or a hidden comment).
+
+| Status | `code` | Meaning |
+|---|---|---|
+| 400 | `INVALID_NAME_DISPLAY` | `nameDisplay` is not `FirstName`, `FullName` or `Anonymous` |
+| 404 | none | The booking isn't the client's, or doesn't exist |
+| 409 | `NOT_COMPLETED` | The booking isn't completed yet |
+| 409 | `ALREADY_REVIEWED` | The booking already has a review |
+| 409 | `REVIEW_BUSY` | Too many reviews for this office at the same moment; try again |
+| 409 | `NO_COMMENT` | Hide comment: there is no comment to hide (already hidden, or never written) |
+
 ---
 
 ## Errors, limits and security
@@ -389,6 +439,11 @@ Every error has a JSON body the frontend can read:
 | 409 | `ENGINEER_HAS_BOOKINGS` | deactivate engineer | The engineer has open inspections (`count`, `nextDate`) |
 | 400 | `INVALID_PAYMENT_METHOD` | pay | Not `card` or `cliq` |
 | 409 | `REPORT_INCOMPLETE` | issue report | Something is still in `missing` |
+| 400 | `INVALID_NAME_DISPLAY` | review | Not `FirstName`, `FullName` or `Anonymous` |
+| 409 | `NOT_COMPLETED` | review | The booking isn't completed yet |
+| 409 | `ALREADY_REVIEWED` | review | The booking already has a review |
+| 409 | `REVIEW_BUSY` | review | Too many reviews for this office at once; try again |
+| 409 | `NO_COMMENT` | hide comment | The comment is already hidden or was never written |
 
 - Unexpected errors return **500** with a generic message. Full details appear only in Development (`detail`), and every error is logged with its `traceId`.
 
@@ -420,9 +475,48 @@ Counters are kept in memory; restarting the API resets them.
 - Passwords are hashed; email-link tokens are stored only as SHA-256 hashes and are single-use. OTP codes are stored as HMAC-SHA256.
 - Uploads are checked by **magic bytes**, stored outside `wwwroot`, and served only through `ResolvePath`, which blocks path traversal.
 - Offices only ever see their own data (the office id comes from the JWT).
+- The public and office review lists never contain booking ids, client ids or client emails.
 - Secrets live in User Secrets or environment variables, never in the repo.
 - Security headers on every response: `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, a strict CSP on JSON, and HSTS outside Development.
 - Swagger is enabled in Development only.
+
+---
+
+## Tests
+
+The integration tests start the real API in memory and call it over HTTP, on top of a **separate test database**. They need a real SQL Server because the code uses SQL Server features (application locks, `ExecuteUpdate`) that in-memory providers don't have.
+
+| Part | Detail |
+|---|---|
+| Project | `Tafaqqad.Api.Tests` (xUnit 2.9.3 and `Microsoft.AspNetCore.Mvc.Testing`) |
+| Database | `TafaqqadDb_Tests`. It is **dropped and rebuilt with all migrations on every run** and never touches `TafaqqadDb` |
+| Settings | Set by the test factory (a test-only `Jwt:Key` and a test admin account). No User Secrets are needed |
+| Emails | Replaced by an in-memory sender, so a test can check who received an email |
+
+Run all the tests (the API does not need to be running):
+
+```powershell
+dotnet test .\Tafaqqad.Api.Tests
+```
+
+By default the tests connect to `Server=localhost;Database=TafaqqadDb_Tests;Trusted_Connection=True;TrustServerCertificate=True`, which is a full SQL Server on your machine. The setup above uses **LocalDB**, so on a machine with only LocalDB set the connection string first (in the same PowerShell window):
+
+```powershell
+$env:TAFAQQAD_TEST_CONNECTION = "Server=(localdb)\MSSQLLocalDB;Database=TafaqqadDb_Tests;Trusted_Connection=True;TrustServerCertificate=True"
+```
+
+**Safety rule:** the database name must end with `_Tests`. Otherwise the tests refuse to start, because they delete and recreate that database.
+
+What is covered: the public offices list and the admin login, the client review endpoint (rules, errors, name display, the office average), the admin moderation (hide a comment, the audit row, both emails, roles), the public, office and admin review lists, and requests that arrive at the same moment (two reviews of one booking, eight clients reviewing one office).
+
+Writing a new test:
+
+- Put `[Collection(ApiCollection.Name)]` on the class. All classes share one app and one database and run one after another.
+- Create data with the helpers in `TestData.cs`. They use random emails and license numbers, so tests don't collide.
+- Get a logged-in client with `CreateClientFor(user)`. It builds the token with the app's own token service, so the tests don't hit the login rate limit (10 per 5 minutes).
+- After the call, check the database as well, not only the status code.
+
+Known log noise: when two reviews of the same booking arrive together, EF logs a `fail:` entry (`Cannot insert duplicate key ... IX_Reviews_BookingId`). This is expected. The unique index rejects the second one and the API answers 409.
 
 ---
 
@@ -431,11 +525,12 @@ Counters are kept in memory; restarting the API resets them.
 ```
 Controllers/
   Accounts/AuthController.cs
-  Admin/AdminOfficeRequestsController.cs, AdminOfficesController.cs, AdminAuditLogsController.cs
-  Clients/ClientApiController.cs (base), ClientBookingsController.cs
+  Admin/AdminOfficeRequestsController.cs, AdminOfficesController.cs, AdminAuditLogsController.cs,
+        AdminReviewsController.cs
+  Clients/ClientApiController.cs (base), ClientBookingsController.cs, ClientReviewController.cs
   Offices/OfficeApiController.cs (base), OfficeProfile/Prices/Schedule/Engineers/Dashboard controllers,
-          OfficeRequestsController.cs
-  Public/OfficesController.cs
+          OfficeRequestsController.cs, OfficeMyReviewsController.cs
+  Public/OfficesController.cs, OfficeReviewsController.cs
 Data/            AppDbContext.cs (tables and rules), DbSeeder.cs
 Dtos/            request and response shapes
 Infrastructure/  GlobalExceptionHandler.cs
@@ -445,6 +540,8 @@ Models/Enums     all enums
 Services/        JWT, email-link tokens, OTP, email sender, file storage, OfficeStatusService
 Program.cs       configuration checks, services, middleware pipeline
 ```
+
+The integration tests are in the separate project `Tafaqqad.Api.Tests/`, next to `Tafaqqad.Api/` (see [Tests](#tests)).
 
 ---
 
@@ -459,6 +556,9 @@ Program.cs       configuration checks, services, middleware pipeline
 | `Cannot open database "TafaqqadDb"` | Run `Update-Database` |
 | `'vite' is not recognized` | Run `npm install` in the frontend folder. If the project is inside OneDrive, move it out and reinstall |
 | `npm` is not recognized | Install Node.js LTS and reopen the terminal |
+| `Invalid column name 'ReviewerName'` (or any new column) | A migration isn't applied on your database. Run `Update-Database` |
+| `dotnet test` says *"Refusing to reset database"* | The test database name must end with `_Tests`. Check `TAFAQQAD_TEST_CONNECTION` |
+| `dotnet test` can't connect to SQL Server | The tests use `Server=localhost` by default. With LocalDB, set `TAFAQQAD_TEST_CONNECTION` (see [Tests](#tests)) |
 | Visual Studio stops on an exception while testing | That's the debugger. Press F5 to continue, or run with Ctrl+F5 |
 
 ---
