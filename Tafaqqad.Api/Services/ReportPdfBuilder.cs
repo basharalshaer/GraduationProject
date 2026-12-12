@@ -51,9 +51,19 @@ public static class ReportPdfBuilder
                     if (!string.IsNullOrWhiteSpace(r.Summary))
                         col.Item().Element(c => SummaryBlock(c, r.Summary));
 
+                    if (r.AiExplanation is { } ai)
+                        col.Item().Element(c => AiOverviewBlock(c, r, ai));
+
                     col.Item().Text("تفاصيل الفحص").FontSize(14).Bold().FontColor(Brand);
                     foreach (var section in r.Sections)
-                        col.Item().Element(c => SectionBlock(c, section, photoPaths));
+                    {
+                        var explanation = r.AiExplanation?.Sections.FirstOrDefault(x => x.SectionTypeId == section.SectionTypeId);
+                        col.Item().Element(c => SectionBlock(c, section, explanation, photoPaths));
+                    }
+
+                    if (r.AiExplanation is not null)
+                        col.Item().Text("الشرح المفصّل في هذا التقرير أُعدّ بمساعدة الذكاء الاصطناعي اعتماداً على تقييم المهندس وملاحظاته فقط، ولا يحلّ محلّ تقييمه الفني.")
+                            .FontSize(9).FontColor(Muted);
                 });
 
                 page.Footer().ContentFromRightToLeft().DefaultTextStyle(x => x.FontSize(9).FontColor(Muted)).Row(row =>
@@ -107,7 +117,39 @@ public static class ReportPdfBuilder
         });
     }
 
-    private static void SectionBlock(IContainer c, ReportSectionDto s, IReadOnlyDictionary<Guid, string> photoPaths)
+    /// The AI's overall explanation and the sections that need action, most urgent first.
+    private static void AiOverviewBlock(IContainer c, ReportViewDto r, AiExplanationDto ai)
+    {
+        c.Column(col =>
+        {
+            col.Spacing(6);
+            col.Item().Text("نظرة عامة مبسّطة").FontSize(13).Bold();
+            col.Item().Text(ai.Overview);
+
+            if (ai.Priorities.Count > 0)
+            {
+                col.Item().PaddingTop(4).Text("الأولويات والتوصيات").FontSize(13).Bold();
+                foreach (var p in ai.Priorities)
+                {
+                    var name = r.Sections.FirstOrDefault(s => s.SectionTypeId == p.SectionTypeId)?.NameAr ?? string.Empty;
+                    var (label, color) = UrgencyStyle(p.Urgency);
+                    col.Item().Row(row =>
+                    {
+                        row.AutoItem().Background(color).PaddingHorizontal(8).PaddingVertical(2)
+                            .Text(label).FontSize(10).Bold().FontColor(Colors.White);
+                        row.ConstantItem(8);
+                        row.RelativeItem().Text(t =>
+                        {
+                            t.Span($"{name}: ").Bold();
+                            t.Span(p.Reason);
+                        });
+                    });
+                }
+            }
+        });
+    }
+
+    private static void SectionBlock(IContainer c, ReportSectionDto s, AiSectionExplanationDto? ai, IReadOnlyDictionary<Guid, string> photoPaths)
     {
         var (label, color) = RatingStyle(s.Rating);
 
@@ -124,6 +166,26 @@ public static class ReportPdfBuilder
 
             if (!string.IsNullOrWhiteSpace(s.Notes))
                 col.Item().Text(s.Notes);
+
+            // The AI's explanation of what the engineer wrote (the engineer's own text stays above, unchanged)
+            if (ai is not null)
+            {
+                var (urgencyLabel, urgencyColor) = UrgencyStyle(ai.Urgency);
+                col.Item().Background(Colors.Grey.Lighten4).Padding(8).Column(ac =>
+                {
+                    ac.Spacing(4);
+                    ac.Item().Row(row =>
+                    {
+                        row.RelativeItem().Text("الشرح المفصّل").Bold().FontColor(Brand);
+                        row.AutoItem().Text(urgencyLabel).FontSize(10).Bold().FontColor(urgencyColor);
+                    });
+                    if (!string.IsNullOrWhiteSpace(ai.Explanation)) ac.Item().Text(ai.Explanation);
+                    if (!string.IsNullOrWhiteSpace(ai.Meaning))
+                        ac.Item().Text(t => { t.Span("ماذا يعني لك: ").Bold(); t.Span(ai.Meaning); });
+                    if (!string.IsNullOrWhiteSpace(ai.Action))
+                        ac.Item().Text(t => { t.Span("الإجراء المقترح: ").Bold(); t.Span(ai.Action); });
+                });
+            }
 
             // Only photos whose file is really there (a missing file is skipped, never fails the PDF)
             var shown = s.Photos.Where(p => photoPaths.ContainsKey(p.Id)).ToList();
@@ -184,6 +246,14 @@ public static class ReportPdfBuilder
         "NeedsMaintenance" => ("يحتاج صيانة", Color.FromHex("#f59e0b")),
         "Bad" => ("حالة سيئة", Color.FromHex("#ef4444")),
         _ => ("غير مقيّم", Colors.Grey.Medium)
+    };
+
+    private static (string Label, Color Color) UrgencyStyle(string? urgency) => urgency switch
+    {
+        "Immediate" => ("عاجل", Color.FromHex("#ef4444")),
+        "Soon" => ("قريباً", Color.FromHex("#f59e0b")),
+        "Monitor" => ("للمتابعة", Color.FromHex("#0d6e75")),
+        _ => ("لا يتطلب إجراءً", Color.FromHex("#10b981"))
     };
 
     private static Color ScoreColor(int score) =>

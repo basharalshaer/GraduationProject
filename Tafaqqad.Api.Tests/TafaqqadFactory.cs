@@ -60,6 +60,11 @@ public class TafaqqadFactory : WebApplicationFactory<Program>
             services.RemoveAll<IAppEmailSender>();
             services.AddSingleton<FakeEmailSender>();
             services.AddSingleton<IAppEmailSender>(sp => sp.GetRequiredService<FakeEmailSender>());
+
+            // E1: no real AI in the tests. Off by default; a test turns it on with FakeExplainer.Enabled.
+            services.RemoveAll<IReportExplainer>();
+            services.AddSingleton<FakeExplainer>();
+            services.AddSingleton<IReportExplainer>(sp => sp.GetRequiredService<FakeExplainer>());
         });
     }
 

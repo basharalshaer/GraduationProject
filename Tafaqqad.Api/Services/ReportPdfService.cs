@@ -27,13 +27,19 @@ public class ReportPdfService : IReportPdfService
     {
         var info = await _db.InspectionReports.AsNoTracking()
             .Where(r => r.Id == reportId && r.Status == ReportStatus.Issued)
-            .Select(r => new { r.ReportNo, r.PdfUrl })
+            .Select(r => new { r.ReportNo, r.PdfUrl, r.AiStatus, r.AiGeneratedAt })
             .FirstOrDefaultAsync();
         if (info is null) return null;
 
         // Already made and still on disk
         if (info.PdfUrl is not null && _files.ResolvePath(info.PdfUrl) is { } existing)
-            return existing;
+        {
+            // E1: a PDF made before the AI explanation existed is out of date: build it again with the explanation
+            var outdated = info.AiStatus == AiExplanationStatus.Ready
+                && info.AiGeneratedAt is { } aiAt
+                && File.GetLastWriteTimeUtc(existing) < aiAt;
+            if (!outdated) return existing;
+        }
 
         var report = await ReportViewQuery.FindAsync(_db, r => r.Id == reportId);
         if (report is null) return null;

@@ -244,6 +244,24 @@ namespace Tafaqqad.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int>("AiAttempts")
+                        .HasColumnType("int");
+
+                    b.Property<string>("AiExplanationJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("AiGeneratedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("AiModel")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("AiStatus")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
                     b.Property<Guid>("BookingId")
                         .HasColumnType("uniqueidentifier");
 

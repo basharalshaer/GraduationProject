@@ -19,4 +19,8 @@ public class ReportViewDto
     public string EngineerSpecialty { get; set; } = string.Empty;
     public BookingPropertyDto Property { get; set; } = new();
     public List<ReportSectionDto> Sections { get; set; } = new();
+
+    /// E1: None, Pending, Ready or Failed. The explanation is only sent when it is Ready.
+    public string AiStatus { get; set; } = "None";
+    public AiExplanationDto? AiExplanation { get; set; }
 }

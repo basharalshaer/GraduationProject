@@ -76,6 +76,12 @@ builder.Services.AddScoped<OfficeStatusService>();
 builder.Services.AddSingleton<IAppEmailSender, ConsoleEmailSender>();
 builder.Services.AddSingleton<IFileStorage, LocalFileStorage>();
 builder.Services.AddScoped<IReportPdfService, ReportPdfService>();   // C1c
+
+// E1: AI explanation of issued reports (Gemini; off when Gemini:ApiKey is not set)
+builder.Services.Configure<GeminiOptions>(builder.Configuration.GetSection("Gemini"));
+builder.Services.AddHttpClient<IReportExplainer, GeminiReportExplainer>();
+builder.Services.AddSingleton<IAiExplanationQueue, AiExplanationQueue>();
+builder.Services.AddHostedService<AiExplanationWorker>();
 builder.Services.AddSingleton<IPaymentGateway, FakePaymentGateway>();   // swap for a real gateway later
 
 builder.Services.AddExceptionHandler<Tafaqqad.Api.Infrastructure.GlobalExceptionHandler>();

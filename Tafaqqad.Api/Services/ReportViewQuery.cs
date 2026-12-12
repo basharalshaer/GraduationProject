@@ -25,6 +25,8 @@ public static class ReportViewQuery
                 x.OverallScore,
                 x.IssuedAt,
                 x.Summary,
+                x.AiStatus,
+                x.AiExplanationJson,
                 InspectionDate = x.Booking.ScheduledDate,
                 OfficeName = x.Booking.Office.Name,
                 EngineerName = x.Engineer.User.FullName,
@@ -65,6 +67,8 @@ public static class ReportViewQuery
             EngineerName = r.EngineerName,
             EngineerSpecialty = r.EngineerSpecialty,
             Property = BookingPropertyDto.From(r.Property),
+            AiStatus = r.AiStatus.ToString(),
+            AiExplanation = r.AiStatus == AiExplanationStatus.Ready ? ParseExplanation(r.AiExplanationJson) : null,
             Sections = types.Select(t =>
             {
                 byType.TryGetValue(t.Id, out var s);
@@ -86,5 +90,12 @@ public static class ReportViewQuery
                 };
             }).ToList()
         };
+    }
+
+    private static AiExplanationDto? ParseExplanation(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try { return System.Text.Json.JsonSerializer.Deserialize<AiExplanationDto>(json); }
+        catch (System.Text.Json.JsonException) { return null; }   // a damaged value is treated as "no explanation"
     }
 }

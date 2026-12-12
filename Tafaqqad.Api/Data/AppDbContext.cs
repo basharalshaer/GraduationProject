@@ -41,6 +41,7 @@ public class AppDbContext : DbContext
         cb.Properties<BookingStatus>().HaveConversion<string>().HaveMaxLength(30);
         cb.Properties<PaymentStatus>().HaveConversion<string>().HaveMaxLength(30);
         cb.Properties<ReportStatus>().HaveConversion<string>().HaveMaxLength(30);
+        cb.Properties<AiExplanationStatus>().HaveConversion<string>().HaveMaxLength(30);
         cb.Properties<SectionRating>().HaveConversion<string>().HaveMaxLength(30);
 
         cb.Properties<decimal>().HavePrecision(18, 2);   // money and areas
@@ -176,6 +177,7 @@ public class AppDbContext : DbContext
             e.Property(x => x.ReportNo).HasMaxLength(30);
             e.HasIndex(x => x.ReportNo).IsUnique();
             e.Property(x => x.PdfUrl).HasMaxLength(500);
+            e.Property(x => x.AiModel).HasMaxLength(100);
             e.HasOne(x => x.Booking).WithOne(x => x.Report).HasForeignKey<InspectionReport>(x => x.BookingId);
             e.HasIndex(x => x.BookingId).IsUnique();
             e.HasOne(x => x.Engineer).WithMany().HasForeignKey(x => x.EngineerId);
