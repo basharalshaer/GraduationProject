@@ -81,8 +81,8 @@ public class ClientBookingsController : ClientApiController
 
     /// <summary>Creates a booking request for an Active office.</summary>
     /// <remarks>
-    /// The property type and the starting price come from the chosen price row.
-    /// Error codes: PRICE_NOT_FOUND, LOCATION_INCOMPLETE, DATE_TOO_SOON, DATE_TOO_FAR,
+    /// The starting price is the office's price per m2 for the property type times the area, rounded to 2 decimals.
+    /// Error codes: PRICE_NOT_FOUND (type unknown or not priced by this office), LOCATION_INCOMPLETE, DATE_TOO_SOON, DATE_TOO_FAR,
     /// OFFICE_CLOSED, TOO_MANY_OPEN_BOOKINGS, DUPLICATE_BOOKING, FULLY_BOOKED, SLOT_BUSY, ACCOUNT_NOT_ACTIVE.
     /// </remarks>
     [HttpPost]
@@ -108,11 +108,15 @@ public class ClientBookingsController : ClientApiController
             .FirstOrDefaultAsync(o => o.Id == req.OfficeId!.Value && o.Status == OfficeStatus.Active);
         if (office is null) return NotFound(new { message = "Office not found." });
 
-        // 2) The price row must belong to THIS office
+        // 2) The office must price this property type
+        if (!Enum.TryParse<PropertyType>(req.PropertyType, ignoreCase: true, out var propertyType) || !Enum.IsDefined(propertyType))
+            return BadRequest(new { message = "This property type is not offered by this office.", code = "PRICE_NOT_FOUND" });
         var price = await Db.OfficePrices.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.Id == req.OfficePriceId!.Value && x.OfficeId == office.Id);
+            .FirstOrDefaultAsync(x => x.PropertyType == propertyType && x.OfficeId == office.Id);
         if (price is null)
-            return BadRequest(new { message = "This price option is not offered by this office.", code = "PRICE_NOT_FOUND" });
+            return BadRequest(new { message = "This property type is not offered by this office.", code = "PRICE_NOT_FOUND" });
+        // the starting price: price per m2 x area, 2 decimals (the server is the only place that calculates it)
+        var initialPrice = Math.Round(price.PricePerM2 * p.AreaM2, 2, MidpointRounding.AwayFromZero);
 
         // 3) The date: from tomorrow (Jordan time) up to MaxDaysAhead
         var date = req.ScheduledDate!.Value;
@@ -164,7 +168,7 @@ public class ClientBookingsController : ClientApiController
             {
                 Id = Guid.NewGuid(),
                 ClientId = clientId.Value,
-                Type = price.PropertyType,             // from the price row, so it always matches the price
+                Type = price.PropertyType,             // the type that was priced, so it always matches the price
                 AreaM2 = Math.Round(p.AreaM2, 2),
                 Floor = p.Floor,
                 Bedrooms = p.Bedrooms,
@@ -185,7 +189,7 @@ public class ClientBookingsController : ClientApiController
                 PropertyId = property.Id,
                 ScheduledDate = date,
                 Status = BookingStatus.Requested,
-                InitialPrice = price.Price,            // snapshot: later price changes don't affect it
+                InitialPrice = initialPrice,           // snapshot: later price changes don't affect it
                 CreatedAt = now
             };
 
@@ -228,9 +232,10 @@ public class ClientBookingsController : ClientApiController
             Status = booking.Status.ToString(),
             ScheduledDate = booking.ScheduledDate,
             InitialPrice = booking.InitialPrice,
+            PricePerM2 = price.PricePerM2,
+            AreaM2 = p.AreaM2,
             OfficeName = office.Name,
             PropertyType = price.PropertyType.ToString(),
-            SizeBand = string.IsNullOrEmpty(price.SizeBand) ? null : price.SizeBand,
             EmailSent = emailSent,
             Message = "Your request was sent. The office will reply with the final price."
         });

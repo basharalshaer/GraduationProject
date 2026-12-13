@@ -459,7 +459,7 @@ namespace Tafaqqad.Api.Migrations
                     b.Property<Guid>("OfficeId")
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<decimal>("Price")
+                    b.Property<decimal>("PricePerM2")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
@@ -468,14 +468,10 @@ namespace Tafaqqad.Api.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("nvarchar(30)");
 
-                    b.Property<string>("SizeBand")
-                        .IsRequired()
-                        .HasMaxLength(60)
-                        .HasColumnType("nvarchar(60)");
-
                     b.HasKey("Id");
 
-                    b.HasIndex("OfficeId");
+                    b.HasIndex("OfficeId", "PropertyType")
+                        .IsUnique();
 
                     b.ToTable("OfficePrices");
                 });

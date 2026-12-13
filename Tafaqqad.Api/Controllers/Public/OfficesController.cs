@@ -28,15 +28,15 @@ public class OfficesController : ControllerBase
     /// <summary>Lists Active offices for clients, with filters, sorting and paging.</summary>
     /// <param name="city">Exact city name.</param>
     /// <param name="propertyType">Apartment, Villa, Commercial or Land. Only offices that price this type are returned.</param>
-    /// <param name="maxPrice">Maximum starting price.</param>
+    /// <param name="maxPricePerM2">Maximum starting price per square metre (JOD).</param>
     /// <param name="minRating">Minimum average rating (0–5).</param>
     /// <param name="search">Part of the office name.</param>
-    /// <param name="sort">rating (default), price or newest.</param>
+    /// <param name="sort">rating (default), price (cheapest per m2 first) or newest.</param>
     /// <param name="page">Page number, starting at 1.</param>
     /// <param name="pageSize">Items per page (1–50).</param>
     [HttpGet]
     public async Task<IActionResult> List(
-        [FromQuery] string? city, [FromQuery] string? propertyType, [FromQuery] decimal? maxPrice,
+        [FromQuery] string? city, [FromQuery] string? propertyType, [FromQuery] decimal? maxPricePerM2,
         [FromQuery] decimal? minRating, [FromQuery] string? search, [FromQuery] string? sort,
         [FromQuery] int page = 1, [FromQuery] int pageSize = 12)
     {
@@ -66,21 +66,21 @@ public class OfficesController : ControllerBase
             o.RatingAvg,
             o.RatingCount,
             o.DailyCapacity,
-            StartingPrice = _db.OfficePrices
+            StartingPricePerM2 = _db.OfficePrices
                 .Where(p => p.OfficeId == o.Id && (!type.HasValue || p.PropertyType == type.Value))
-                .Min(p => (decimal?)p.Price),
+                .Min(p => (decimal?)p.PricePerM2),
             EngineerCount = _db.Engineers.Count(e => e.OfficeId == o.Id
                 && e.Status == EngineerStatus.Active && e.User.Status == UserStatus.Active),
             ApprovedAt = _db.AuditLogs.Where(a => a.OfficeId == o.Id && a.Action == "OfficeActivated")
                 .Max(a => (DateTime?)a.CreatedAt)
         });
 
-        if (type.HasValue) rows = rows.Where(r => r.StartingPrice != null);
-        if (maxPrice is not null) rows = rows.Where(r => r.StartingPrice != null && r.StartingPrice <= maxPrice);
+        if (type.HasValue) rows = rows.Where(r => r.StartingPricePerM2 != null);
+        if (maxPricePerM2 is not null) rows = rows.Where(r => r.StartingPricePerM2 != null && r.StartingPricePerM2 <= maxPricePerM2);
 
         rows = (sort ?? "rating").ToLowerInvariant() switch
         {
-            "price" => rows.OrderBy(r => r.StartingPrice == null).ThenBy(r => r.StartingPrice).ThenByDescending(r => r.RatingAvg),
+            "price" => rows.OrderBy(r => r.StartingPricePerM2 == null).ThenBy(r => r.StartingPricePerM2).ThenByDescending(r => r.RatingAvg),
             "newest" => rows.OrderByDescending(r => r.ApprovedAt),
             _ => rows.OrderByDescending(r => r.RatingAvg).ThenByDescending(r => r.RatingCount).ThenBy(r => r.Name)
         };
@@ -108,7 +108,7 @@ public class OfficesController : ControllerBase
                 RatingCount = r.RatingCount,
                 EngineerCount = r.EngineerCount,
                 DailyCapacity = r.DailyCapacity,
-                StartingPrice = r.StartingPrice
+                StartingPricePerM2 = r.StartingPricePerM2
             }).ToList()
         });
     }
@@ -181,11 +181,9 @@ public class OfficesController : ControllerBase
                     EngineerCount = engineerCounts.GetValueOrDefault(o.Id),
                     DailyCapacity = o.DailyCapacity,
                     OpenDays = o.WorkingHours.Count(h => !h.IsClosed),
-                    StartingPrice = o.Prices.Count == 0 ? null : o.Prices.Min(p => p.Price),
+                    StartingPricePerM2 = o.Prices.Count == 0 ? null : o.Prices.Min(p => p.PricePerM2),
                     MemberSince = memberSince.TryGetValue(o.Id, out var at) ? at : null,
-                    CheapestByType = o.Prices
-                        .GroupBy(p => p.PropertyType)
-                        .ToDictionary(g => g.Key.ToString(), g => g.Min(p => p.Price))
+                    PricePerM2ByType = o.Prices.ToDictionary(p => p.PropertyType.ToString(), p => p.PricePerM2)
                 };
             }).ToList()
         });
@@ -223,16 +221,15 @@ public class OfficesController : ControllerBase
             RatingCount = office.RatingCount,
             EngineerCount = engineerCount,
             DailyCapacity = office.DailyCapacity,
-            StartingPrice = office.Prices.Count == 0 ? null : office.Prices.Min(p => p.Price),
+            StartingPricePerM2 = office.Prices.Count == 0 ? null : office.Prices.Min(p => p.PricePerM2),
             MemberSince = memberSince,
             Prices = office.Prices
-                .OrderBy(p => p.PropertyType).ThenBy(p => p.Price)
+                .OrderBy(p => p.PropertyType)
                 .Select(p => new PublicOfficePriceDto
                 {
                     Id = p.Id,
                     PropertyType = p.PropertyType.ToString(),
-                    SizeBand = string.IsNullOrEmpty(p.SizeBand) ? null : p.SizeBand,
-                    Price = p.Price
+                    PricePerM2 = p.PricePerM2
                 }).ToList(),
             // Week starts on Saturday (Saturday=0 ... Friday=6)
             WorkingHours = office.WorkingHours

@@ -10,7 +10,7 @@ public class PublicOfficeListItemDto
     public int RatingCount { get; set; }
     public int EngineerCount { get; set; }
     public int DailyCapacity { get; set; }
-    public decimal? StartingPrice { get; set; }   // cheapest price (for the chosen property type, if any)
+    public decimal? StartingPricePerM2 { get; set; }   // cheapest JOD per m2 (for the chosen property type, if any)
 }
 
 public class PagedResult<T>
@@ -28,10 +28,9 @@ public class PublicOfficeListResponse : PagedResult<PublicOfficeListItemDto>
 
 public class PublicOfficePriceDto
 {
-    public Guid Id { get; set; }                        // send as officePriceId when booking
-    public string PropertyType { get; set; } = string.Empty;
-    public string? SizeBand { get; set; }
-    public decimal Price { get; set; }
+    public Guid Id { get; set; }
+    public string PropertyType { get; set; } = string.Empty;   // send as propertyType when booking
+    public decimal PricePerM2 { get; set; }                    // JOD per square metre
 }
 
 public class PublicWorkingHourDto
@@ -53,7 +52,7 @@ public class PublicOfficeDetailsDto
     public int RatingCount { get; set; }
     public int EngineerCount { get; set; }
     public int DailyCapacity { get; set; }
-    public decimal? StartingPrice { get; set; }
+    public decimal? StartingPricePerM2 { get; set; }
     public DateTime? MemberSince { get; set; }            // when the office went live
     public List<PublicOfficePriceDto> Prices { get; set; } = new();
     public List<PublicWorkingHourDto> WorkingHours { get; set; } = new();
@@ -70,9 +69,9 @@ public class CompareOfficeDto
     public int EngineerCount { get; set; }
     public int DailyCapacity { get; set; }
     public int OpenDays { get; set; }
-    public decimal? StartingPrice { get; set; }
+    public decimal? StartingPricePerM2 { get; set; }
     public DateTime? MemberSince { get; set; }
-    public Dictionary<string, decimal> CheapestByType { get; set; } = new();   // "Apartment": 60, "Villa": 120
+    public Dictionary<string, decimal> PricePerM2ByType { get; set; } = new();   // "Apartment": 0.5, "Villa": 0.8
 }
 
 public class CompareOfficesResponse

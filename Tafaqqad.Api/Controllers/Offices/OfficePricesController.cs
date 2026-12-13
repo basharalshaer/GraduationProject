@@ -32,44 +32,47 @@ public class OfficePricesController : OfficeApiController
             return StatusCode(StatusCodes.Status403Forbidden, new { message = "This office is suspended. Please contact support." });
 
         // 1) Validate and normalise the incoming rows
-        var incoming = new List<(PropertyType Type, string? Band, decimal Price)>();
+        var incoming = new List<(PropertyType Type, decimal Price)>();
         var seen = new HashSet<string>();
         foreach (var item in req.Items)
         {
             if (!Enum.TryParse<PropertyType>(item.PropertyType, ignoreCase: true, out var type) || !Enum.IsDefined(type))
                 return BadRequest(new { message = $"Unknown property type '{item.PropertyType}'." });
 
-            var band = string.IsNullOrWhiteSpace(item.SizeBand) ? string.Empty : item.SizeBand.Trim();
-            var key = Key(type, band);
-            if (!seen.Add(key))
-                return BadRequest(new { message = $"Duplicate price row: {type} {band}." });
+            if (!seen.Add(type.ToString()))
+                return BadRequest(new { message = $"Duplicate price row: {type}." });
 
-            incoming.Add((type, band, Math.Round(item.Price, 2)));
+            // two decimals; a value that rounds below the minimum is refused
+            var price = Math.Round(item.PricePerM2, 2, MidpointRounding.AwayFromZero);
+            if (price < 0.05m)
+                return BadRequest(new { message = "The price per square metre must be at least 0.05." });
+
+            incoming.Add((type, price));
         }
 
         // 2) Compare with what is stored: update, add, remove
         var existing = await Db.OfficePrices.Where(p => p.OfficeId == office.Id).ToListAsync();
         var actor = CurrentUserId!.Value;
 
-        foreach (var (type, band, price) in incoming)
+        foreach (var (type, price) in incoming)
         {
-            var row = existing.FirstOrDefault(p => Key(p.PropertyType, p.SizeBand) == Key(type, band));
+            var row = existing.FirstOrDefault(p => p.PropertyType == type);
             if (row is null)
             {
-                Db.OfficePrices.Add(new OfficePrice { Id = Guid.NewGuid(), OfficeId = office.Id, PropertyType = type, SizeBand = band, Price = price });
-                Log(actor, office.Id, "PriceAdded", null, Describe(type, band, price));
+                Db.OfficePrices.Add(new OfficePrice { Id = Guid.NewGuid(), OfficeId = office.Id, PropertyType = type, PricePerM2 = price });
+                Log(actor, office.Id, "PriceAdded", null, Describe(type, price));
             }
-            else if (row.Price != price)
+            else if (row.PricePerM2 != price)
             {
-                Log(actor, office.Id, "PriceChanged", Describe(type, band, row.Price), Describe(type, band, price));
-                row.Price = price;
+                Log(actor, office.Id, "PriceChanged", Describe(type, row.PricePerM2), Describe(type, price));
+                row.PricePerM2 = price;
             }
         }
 
-        foreach (var row in existing.Where(p => !incoming.Any(i => Key(i.Type, i.Band) == Key(p.PropertyType, p.SizeBand))))
+        foreach (var row in existing.Where(p => !incoming.Any(i => i.Type == p.PropertyType)))
         {
             Db.OfficePrices.Remove(row);
-            Log(actor, office.Id, "PriceRemoved", Describe(row.PropertyType, row.SizeBand, row.Price), null);
+            Log(actor, office.Id, "PriceRemoved", Describe(row.PropertyType, row.PricePerM2), null);
         }
 
         await Db.SaveChangesAsync(); 
@@ -79,14 +82,12 @@ public class OfficePricesController : OfficeApiController
 
     private async Task<List<OfficePriceDto>> LoadAsync(Guid officeId) =>
         (await Db.OfficePrices.AsNoTracking().Where(p => p.OfficeId == officeId).ToListAsync())
-            .OrderBy(p => p.PropertyType).ThenBy(p => p.Price)
-            .Select(p => new OfficePriceDto { Id = p.Id, PropertyType = p.PropertyType.ToString(), SizeBand = string.IsNullOrEmpty(p.SizeBand) ? null : p.SizeBand, Price = p.Price })
+            .OrderBy(p => p.PropertyType)
+            .Select(p => new OfficePriceDto { Id = p.Id, PropertyType = p.PropertyType.ToString(), PricePerM2 = p.PricePerM2 })
             .ToList();
 
-    private static string Key(PropertyType type, string? band) => $"{type}|{(band ?? string.Empty).Trim().ToLowerInvariant()}";
-
-    private static string Describe(PropertyType type, string? band, decimal price) =>
-        string.IsNullOrEmpty(band) ? $"{type}: {price:0.##} JOD" : $"{type} ({band}): {price:0.##} JOD";
+    // audit text, e.g. "Apartment: 0.5 JOD/m2"
+    private static string Describe(PropertyType type, decimal pricePerM2) => $"{type}: {pricePerM2:0.##} JOD/m2";
 
     private void Log(Guid actor, Guid officeId, string action, string? oldValue, string? newValue) =>
         Db.AuditLogs.Add(new AuditLog { Id = Guid.NewGuid(), ActorUserId = actor, OfficeId = officeId, Action = action, OldValue = oldValue, NewValue = newValue, CreatedAt = DateTime.UtcNow });

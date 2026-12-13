@@ -326,7 +326,7 @@ The office is always taken from the logged-in user's token, never from the reque
 | Method | Route | Purpose |
 |---|---|---|
 | GET / PUT | `/profile` | Name, city, phone, description, plus the completeness checklist |
-| GET / PUT | `/prices` | The whole price list (PUT replaces it) |
+| GET / PUT | `/prices` | The price per square metre for each property type: `{ items: [{ propertyType, pricePerM2 }] }` (PUT replaces the list). One price per type, 0.05–1000 JOD, rounded to 2 decimals |
 | GET / PUT | `/schedule` | Daily capacity (1–50) and all 7 working days |
 | GET / POST | `/engineers` | List engineers / create one (emails a set-password link) |
 | PUT | `/engineers/{id}` | Edit an engineer |
@@ -342,8 +342,8 @@ Only **Active** offices are returned. An Incomplete, Suspended or unknown office
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/?city=&propertyType=&maxPrice=&minRating=&search=&sort=rating\|price\|newest&page=&pageSize=` | Office list with `total` and `cities` |
-| GET | `/{id}` | Details: description, prices, working hours (week starts Saturday), engineer count |
+| GET | `/?city=&propertyType=&maxPricePerM2=&minRating=&search=&sort=rating\|price\|newest&page=&pageSize=` | Office list with `total` and `cities` |
+| GET | `/{id}` | Details: description, `prices` (`pricePerM2` per property type), `startingPricePerM2`, working hours (week starts Saturday), engineer count |
 | GET | `/{id}/logo` | The logo image (PNG or JPG only) |
 | GET | `/compare?ids=id1,id2,...` | Compare 2–4 offices side by side; unavailable ones are listed in `missingIds` |
 
@@ -358,7 +358,7 @@ Body:
 ```json
 {
   "officeId": "…",
-  "officePriceId": "…",
+  "propertyType": "Apartment",
   "scheduledDate": "2026-11-30",
   "property": {
     "areaM2": 120, "floor": 2, "bedrooms": 3, "bathrooms": 2, "buildingAge": 5,
@@ -368,18 +368,18 @@ Body:
 }
 ```
 
-- `officePriceId` comes from `prices` in `GET /api/offices/{id}`. The property type and the starting price are taken from that row, never from the client.
+- `propertyType` is `Apartment`, `Villa`, `Commercial` or `Land`; the office must have a price per m² for it (`prices` in `GET /api/offices/{id}`). The starting price is calculated by the server: **price per m² × `areaM2`, rounded to 2 decimals**, and saved in the booking (later price changes don't affect it). The client never sends a price.
 - `areaM2` is 10–100000; `floor` -5–100; `bedrooms` and `bathrooms` 0–50; `buildingAge` 0–200 (these four are optional); `address` is 5–300 characters.
 - Send both `lat` and `lng`, or neither.
 - The date is from **tomorrow** (Jordan time) up to **60 days** ahead, on a day the office is open.
 - A client can have at most **5 open (unpaid) requests**, and only one per office per day.
 - An office takes at most its daily capacity per day. A database lock per office and day stops two clients from taking the last place.
 
-**201** returns `{ id, status, scheduledDate, initialPrice, officeName, propertyType, sizeBand, emailSent, message }`. An office that isn't Active gives **404**.
+**201** returns `{ id, status, scheduledDate, initialPrice, pricePerM2, areaM2, officeName, propertyType, emailSent, message }`. An office that isn't Active gives **404**.
 
 | Status | `code` | Meaning |
 |---|---|---|
-| 400 | `PRICE_NOT_FOUND` | The price row doesn't belong to this office (any more) |
+| 400 | `PRICE_NOT_FOUND` | The property type is unknown or this office has no price for it (any more) |
 | 400 | `LOCATION_INCOMPLETE` | Only one of `lat` / `lng` was sent |
 | 400 | `DATE_TOO_SOON` | Today or earlier |
 | 400 | `DATE_TOO_FAR` | More than 60 days ahead |
