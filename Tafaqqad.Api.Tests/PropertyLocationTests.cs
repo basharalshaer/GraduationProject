@@ -8,7 +8,7 @@ using Tafaqqad.Api.Models.Enums;
 
 namespace Tafaqqad.Api.Tests;
 
-/// The optional pin (lat / lng) and the optional map link of a booking.
+/// The pin (lat / lng) and the map link of a booking: at least one of them is required.
 [Collection(ApiCollection.Name)]
 public class PropertyLocationTests
 {
@@ -84,17 +84,43 @@ public class PropertyLocationTests
     }
 
     [Fact]
-    public async Task A_booking_without_pin_or_link_still_works()
+    public async Task A_booking_with_only_a_pin_works()
     {
         var office = await BookableOfficeAsync();
 
-        var (response, client) = await BookAsync(office, Property());
+        var (response, client) = await BookAsync(office, Property(31.95m, 35.91m));
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var saved = await _factory.QueryAsync(db => db.Properties.AsNoTracking().SingleAsync(p => p.ClientId == client.Id));
+        Assert.Equal(31.95m, saved.Lat);
+        Assert.Null(saved.LocationUrl);
+    }
+
+    [Fact]
+    public async Task A_booking_with_only_a_link_works()
+    {
+        var office = await BookableOfficeAsync();
+
+        var (response, client) = await BookAsync(office, Property(locationUrl: "https://maps.app.goo.gl/AbCdEf123"));
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var saved = await _factory.QueryAsync(db => db.Properties.AsNoTracking().SingleAsync(p => p.ClientId == client.Id));
         Assert.Null(saved.Lat);
-        Assert.Null(saved.Lng);
-        Assert.Null(saved.LocationUrl);
+        Assert.Equal("https://maps.app.goo.gl/AbCdEf123", saved.LocationUrl);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task A_booking_without_pin_and_link_is_refused(string? link)
+    {
+        var office = await BookableOfficeAsync();
+
+        var (response, _) = await BookAsync(office, Property(locationUrl: link));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("LOCATION_REQUIRED", await CodeOf(response));
     }
 
     [Fact]
@@ -102,7 +128,8 @@ public class PropertyLocationTests
     {
         var office = await BookableOfficeAsync();
 
-        var (response, _) = await BookAsync(office, Property(lat: 31.95m));
+        // a valid link does not excuse a half pin
+        var (response, _) = await BookAsync(office, Property(lat: 31.95m, locationUrl: "https://maps.app.goo.gl/AbCdEf123"));
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("LOCATION_INCOMPLETE", await CodeOf(response));

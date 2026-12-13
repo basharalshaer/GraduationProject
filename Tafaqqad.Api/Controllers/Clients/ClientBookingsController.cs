@@ -82,7 +82,7 @@ public class ClientBookingsController : ClientApiController
     /// <summary>Creates a booking request for an Active office.</summary>
     /// <remarks>
     /// The starting price is the office's price per m2 for the property type times the area, rounded to 2 decimals.
-    /// Error codes: PRICE_NOT_FOUND (type unknown or not priced by this office), LOCATION_INCOMPLETE, INVALID_LOCATION_URL, DATE_TOO_SOON, DATE_TOO_FAR,
+    /// Error codes: PRICE_NOT_FOUND (type unknown or not priced by this office), LOCATION_INCOMPLETE, INVALID_LOCATION_URL, LOCATION_REQUIRED, DATE_TOO_SOON, DATE_TOO_FAR,
     /// OFFICE_CLOSED, TOO_MANY_OPEN_BOOKINGS, DUPLICATE_BOOKING, FULLY_BOOKED, SLOT_BUSY, ACCOUNT_NOT_ACTIVE.
     /// </remarks>
     [HttpPost]
@@ -110,6 +110,10 @@ public class ClientBookingsController : ClientApiController
             if (locationUrl is null)
                 return BadRequest(new { message = "The location link must be a Google Maps, Waze, Apple Maps or OpenStreetMap link.", code = "INVALID_LOCATION_URL" });
         }
+
+        // The office and the engineer must be able to find the property: a pin or a link (or both) is required
+        if (p.Lat is null && locationUrl is null)
+            return BadRequest(new { message = "Send the property location: a pin on the map, a map link, or both.", code = "LOCATION_REQUIRED" });
 
         // 1) The office must be Active. Incomplete, Suspended or unknown all look the same.
         var office = await Db.Offices.AsNoTracking()
