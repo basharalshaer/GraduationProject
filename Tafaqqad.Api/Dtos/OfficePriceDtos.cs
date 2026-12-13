@@ -6,15 +6,14 @@ public class OfficePriceDto
 {
     public Guid Id { get; set; }
     public string PropertyType { get; set; } = string.Empty;
-    public string? SizeBand { get; set; }
-    public decimal Price { get; set; }
+    public decimal PricePerM2 { get; set; }
 }
 
 public class OfficePriceItem
 {
     [Required] public string PropertyType { get; set; } = string.Empty;   // Apartment, Villa, Commercial, Land
-    [MaxLength(60)] public string? SizeBand { get; set; }
-    [Range(1, 10000)] public decimal Price { get; set; }
+    /// JOD per square metre (0.05 to 1000, two decimals).
+    [Range(typeof(decimal), "0.05", "1000")] public decimal PricePerM2 { get; set; }
 }
 
 public class UpdateOfficePricesRequest

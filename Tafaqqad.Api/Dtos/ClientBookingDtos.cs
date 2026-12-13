@@ -6,8 +6,8 @@ public class CreateBookingRequest
 {
     [Required] public Guid? OfficeId { get; set; }
 
-    /// The row the client picked from the office's price list (GET /api/offices/{id} → prices).
-    [Required] public Guid? OfficePriceId { get; set; }
+    /// Apartment, Villa, Commercial or Land. The office must have a price per m2 for it (GET /api/offices/{id} → prices).
+    [Required] public string? PropertyType { get; set; }
 
     /// "yyyy-MM-dd", e.g. "2026-11-30"
     [Required] public DateOnly? ScheduledDate { get; set; }
@@ -37,10 +37,11 @@ public class CreateBookingResponse
     public Guid Id { get; set; }
     public string Status { get; set; } = string.Empty;
     public DateOnly ScheduledDate { get; set; }
-    public decimal InitialPrice { get; set; }
+    public decimal InitialPrice { get; set; }           // PricePerM2 x AreaM2, rounded to 2 decimals
+    public decimal PricePerM2 { get; set; }
+    public decimal AreaM2 { get; set; }
     public string OfficeName { get; set; } = string.Empty;
     public string PropertyType { get; set; } = string.Empty;
-    public string? SizeBand { get; set; }
     public bool EmailSent { get; set; }
     public string Message { get; set; } = string.Empty;
 }

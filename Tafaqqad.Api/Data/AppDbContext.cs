@@ -118,7 +118,8 @@ public class AppDbContext : DbContext
 
         b.Entity<OfficePrice>(e =>
         {
-            e.Property(x => x.SizeBand).HasMaxLength(60);
+            e.Property(x => x.PricePerM2).HasPrecision(18, 2);
+            e.HasIndex(x => new { x.OfficeId, x.PropertyType }).IsUnique();   // one price per type
             e.HasOne(x => x.Office).WithMany(o => o.Prices).HasForeignKey(x => x.OfficeId);
         });
 
