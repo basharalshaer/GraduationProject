@@ -15,6 +15,7 @@ public class EngineerInspectionListItemDto
     public string Address { get; set; } = string.Empty;
     public decimal? Lat { get; set; }
     public decimal? Lng { get; set; }
+    public string? LocationUrl { get; set; }
     public string? ReportStatus { get; set; }                  // null, Draft or Issued
 }
 

@@ -363,14 +363,15 @@ Body:
   "property": {
     "areaM2": 120, "floor": 2, "bedrooms": 3, "bathrooms": 2, "buildingAge": 5,
     "hasElevator": true, "hasParking": false,
-    "address": "…", "lat": null, "lng": null
+    "address": "…", "lat": 31.953812, "lng": 35.910635,
+    "locationUrl": "https://maps.app.goo.gl/…"
   }
 }
 ```
 
 - `propertyType` is `Apartment`, `Villa`, `Commercial` or `Land`; the office must have a price per m² for it (`prices` in `GET /api/offices/{id}`). The starting price is calculated by the server: **price per m² × `areaM2`, rounded to 2 decimals**, and saved in the booking (later price changes don't affect it). The client never sends a price.
 - `areaM2` is 10–100000; `floor` -5–100; `bedrooms` and `bathrooms` 0–50; `buildingAge` 0–200 (these four are optional); `address` is 5–300 characters.
-- Send both `lat` and `lng`, or neither.
+- Send both `lat` and `lng` (the pin on the map), or neither. `locationUrl` is optional: an `http(s)` link of at most 500 characters to Google Maps (`google.com/maps`, `maps.google.com`, `maps.app.goo.gl`, `goo.gl/maps`), Waze, Apple Maps or OpenStreetMap, otherwise **400** `INVALID_LOCATION_URL`. The server only stores the link and never opens it. The client booking details, the office order details and the engineer inspections return `lat`, `lng` and `locationUrl`.
 - The date is from **tomorrow** (Jordan time) up to **60 days** ahead, on a day the office is open.
 - A client can have at most **5 open (unpaid) requests**, and only one per office per day.
 - An office takes at most its daily capacity per day. A database lock per office and day stops two clients from taking the last place.
@@ -381,6 +382,7 @@ Body:
 |---|---|---|
 | 400 | `PRICE_NOT_FOUND` | The property type is unknown or this office has no price for it (any more) |
 | 400 | `LOCATION_INCOMPLETE` | Only one of `lat` / `lng` was sent |
+| 400 | `INVALID_LOCATION_URL` | `locationUrl` is not a link to an allowed map site |
 | 400 | `DATE_TOO_SOON` | Today or earlier |
 | 400 | `DATE_TOO_FAR` | More than 60 days ahead |
 | 400 | `OFFICE_CLOSED` | The office is closed on that weekday |

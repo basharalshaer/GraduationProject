@@ -30,6 +30,9 @@ public class BookingPropertyInput
 
     [Range(typeof(decimal), "-90", "90")] public decimal? Lat { get; set; }
     [Range(typeof(decimal), "-180", "180")] public decimal? Lng { get; set; }
+
+    /// Optional link from Google Maps, Waze, Apple Maps or OpenStreetMap (http/https, at most 500 characters).
+    [MaxLength(500)] public string? LocationUrl { get; set; }
 }
 
 public class CreateBookingResponse

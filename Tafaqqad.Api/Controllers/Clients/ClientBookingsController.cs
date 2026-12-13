@@ -82,7 +82,7 @@ public class ClientBookingsController : ClientApiController
     /// <summary>Creates a booking request for an Active office.</summary>
     /// <remarks>
     /// The starting price is the office's price per m2 for the property type times the area, rounded to 2 decimals.
-    /// Error codes: PRICE_NOT_FOUND (type unknown or not priced by this office), LOCATION_INCOMPLETE, DATE_TOO_SOON, DATE_TOO_FAR,
+    /// Error codes: PRICE_NOT_FOUND (type unknown or not priced by this office), LOCATION_INCOMPLETE, INVALID_LOCATION_URL, DATE_TOO_SOON, DATE_TOO_FAR,
     /// OFFICE_CLOSED, TOO_MANY_OPEN_BOOKINGS, DUPLICATE_BOOKING, FULLY_BOOKED, SLOT_BUSY, ACCOUNT_NOT_ACTIVE.
     /// </remarks>
     [HttpPost]
@@ -101,6 +101,15 @@ public class ClientBookingsController : ClientApiController
         var p = req.Property!;
         if ((p.Lat is null) != (p.Lng is null))
             return BadRequest(new { message = "Send both latitude and longitude, or neither.", code = "LOCATION_INCOMPLETE" });
+
+        // The optional map link: only well-known map sites. The server stores it and never opens it.
+        string? locationUrl = null;
+        if (!string.IsNullOrWhiteSpace(p.LocationUrl))
+        {
+            locationUrl = LocationLinks.Normalize(p.LocationUrl);
+            if (locationUrl is null)
+                return BadRequest(new { message = "The location link must be a Google Maps, Waze, Apple Maps or OpenStreetMap link.", code = "INVALID_LOCATION_URL" });
+        }
 
         // 1) The office must be Active. Incomplete, Suspended or unknown all look the same.
         var office = await Db.Offices.AsNoTracking()
@@ -178,7 +187,8 @@ public class ClientBookingsController : ClientApiController
                 HasElevator = p.HasElevator,
                 Address = p.Address.Trim(),
                 Lat = p.Lat is null ? null : Math.Round(p.Lat.Value, 6),
-                Lng = p.Lng is null ? null : Math.Round(p.Lng.Value, 6)
+                Lng = p.Lng is null ? null : Math.Round(p.Lng.Value, 6),
+                LocationUrl = locationUrl
             };
 
             booking = new Booking
@@ -424,7 +434,8 @@ public class ClientBookingsController : ClientApiController
                 HasElevator = b.Property.HasElevator,
                 Address = b.Property.Address,
                 Lat = b.Property.Lat,
-                Lng = b.Property.Lng
+                Lng = b.Property.Lng,
+                LocationUrl = b.Property.LocationUrl
             },
             Engineer = b.Engineer is null ? null : new BookingEngineerDto
             {

@@ -99,6 +99,7 @@ public class EngineerInspectionsController : EngineerApiController
                 b.Property.Address,
                 b.Property.Lat,
                 b.Property.Lng,
+                b.Property.LocationUrl,
                 ReportStatus = b.Report != null ? (ReportStatus?)b.Report.Status : null
             })
             .ToListAsync();
@@ -126,6 +127,7 @@ public class EngineerInspectionsController : EngineerApiController
                 Address = r.Address,
                 Lat = r.Lat,
                 Lng = r.Lng,
+                LocationUrl = r.LocationUrl,
                 ReportStatus = r.ReportStatus?.ToString()
             }).ToList()
         });

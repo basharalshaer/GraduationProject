@@ -14,6 +14,7 @@ public class BookingPropertyDto
     public string Address { get; set; } = string.Empty;
     public decimal? Lat { get; set; }
     public decimal? Lng { get; set; }
+    public string? LocationUrl { get; set; }
 
     /// One mapping for every role's details page.
     public static BookingPropertyDto From(Property p) => new()
@@ -28,7 +29,8 @@ public class BookingPropertyDto
         HasElevator = p.HasElevator,
         Address = p.Address,
         Lat = p.Lat,
-        Lng = p.Lng
+        Lng = p.Lng,
+        LocationUrl = p.LocationUrl
     };
 }
 

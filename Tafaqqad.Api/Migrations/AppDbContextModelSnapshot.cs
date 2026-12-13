@@ -585,6 +585,10 @@ namespace Tafaqqad.Api.Migrations
                         .HasPrecision(9, 6)
                         .HasColumnType("decimal(9,6)");
 
+                    b.Property<string>("LocationUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<string>("Type")
                         .IsRequired()
                         .HasMaxLength(30)
