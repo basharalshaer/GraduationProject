@@ -138,6 +138,7 @@ public class AppDbContext : DbContext
             e.Property(x => x.Address).HasMaxLength(300);
             e.Property(x => x.Lat).HasPrecision(9, 6);
             e.Property(x => x.Lng).HasPrecision(9, 6);
+            e.Property(x => x.LocationUrl).HasMaxLength(500);
             e.HasOne(x => x.Client).WithMany().HasForeignKey(x => x.ClientId);
         });
 

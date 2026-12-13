@@ -21,6 +21,7 @@ public class Property
     public string Address { get; set; } = string.Empty;
     public decimal? Lat { get; set; }
     public decimal? Lng { get; set; }
+    public string? LocationUrl { get; set; }   // optional link to a map site (see LocationLinks)
 
     public ICollection<Booking> Bookings { get; set; } = new List<Booking>();
 }

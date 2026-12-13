@@ -60,7 +60,7 @@ public class PricePerM2Tests
         officeId,
         propertyType = type,
         scheduledDate = JordanClock.Today.AddDays(3).ToString("yyyy-MM-dd"),
-        property = new { areaM2 = area, address = "Test street 1, Amman" }
+        property = new { areaM2 = area, address = "Test street 1, Amman", lat = 31.95m, lng = 35.91m }
     };
 
     [Fact]
