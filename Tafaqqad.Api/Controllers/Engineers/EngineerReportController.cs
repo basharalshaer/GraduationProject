@@ -19,11 +19,16 @@ public class EngineerReportController : EngineerApiController
     private readonly IFileStorage _files;
     private readonly IAppEmailSender _email;
     private readonly IReportPdfService _pdf;   // C1c
+    private readonly IReportExplainer _explainer;      // E1
+    private readonly IAiExplanationQueue _aiQueue;     // E1
     private readonly ILogger<EngineerReportController> _logger;
 
     public EngineerReportController(AppDbContext db, IFileStorage files, IAppEmailSender email,
-        IReportPdfService pdf, ILogger<EngineerReportController> logger) : base(db)
+        IReportPdfService pdf, IReportExplainer explainer, IAiExplanationQueue aiQueue,
+        ILogger<EngineerReportController> logger) : base(db)
     {
+        _explainer = explainer;
+        _aiQueue = aiQueue;
         _files = files;
         _email = email;
         _pdf = pdf;
@@ -269,6 +274,7 @@ public class EngineerReportController : EngineerApiController
             .Select(s => (types.First(t => t.Id == s.SectionTypeId).Weight, s.Rating)));
         report.Status = ReportStatus.Issued;
         report.IssuedAt = now;
+        if (_explainer.IsEnabled) report.AiStatus = AiExplanationStatus.Pending;   // E1: explained in the background
 
         // 3) Complete the booking (history row included)
         BookingWorkflow.Move(Db, booking, BookingStatus.Completed, me.UserId, $"Report {report.ReportNo} issued");
@@ -294,6 +300,9 @@ public class EngineerReportController : EngineerApiController
         // All of the above together, or none of it. RowVersion stops a double issue.
         await Db.SaveChangesAsync();
 
+        // E1: the explanation is made in the background; issuing never waits for it
+        if (report.AiStatus == AiExplanationStatus.Pending) _aiQueue.Enqueue(report.Id);
+
         // C1c: build the PDF now so the first download is instant. The report is already issued and
         // saved, so a failure here only logs; the download endpoint creates the file when asked.
         try
@@ -318,6 +327,41 @@ public class EngineerReportController : EngineerApiController
         }
 
         return Ok(await BuildDtoAsync(report));
+    }
+
+    /// <summary>Asks for the AI explanation of an issued report again, when there is none or it failed.</summary>
+    /// <remarks>
+    /// Returns 202 with aiStatus Pending; the explanation is made in the background.
+    /// Error codes: REPORT_NOT_STARTED, REPORT_NOT_ISSUED, AI_NOT_AVAILABLE (no key is set),
+    /// AI_ALREADY_REQUESTED (it is pending or already done).
+    /// </remarks>
+    [HttpPost("ai-explanation")]
+    public async Task<IActionResult> RequestAiExplanation(Guid bookingId)
+    {
+        var me = await GetMyEngineerAsync();
+        if (me is null) return EngineerInactive();
+
+        var booking = await FindMyBookingAsync(bookingId, me.Id);
+        if (booking is null) return NotFound(new { message = "Inspection not found." });
+
+        var report = await LoadReportAsync(bookingId, track: false);
+        if (report is null)
+            return NotFound(new { message = "The report hasn't been started yet.", code = "REPORT_NOT_STARTED" });
+        if (report.Status != ReportStatus.Issued)
+            return Conflict(new { message = "Only an issued report gets an explanation.", code = "REPORT_NOT_ISSUED" });
+        if (!_explainer.IsEnabled)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                new { message = "The AI explanation is not available right now.", code = "AI_NOT_AVAILABLE" });
+
+        // Only None or Failed can start again. One update with the condition, so two clicks start it once.
+        var changed = await Db.InspectionReports
+            .Where(r => r.Id == report.Id && (r.AiStatus == AiExplanationStatus.None || r.AiStatus == AiExplanationStatus.Failed))
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.AiStatus, AiExplanationStatus.Pending));
+        if (changed == 0)
+            return Conflict(new { message = "The explanation is already being made or is done.", code = "AI_ALREADY_REQUESTED" });
+
+        _aiQueue.Enqueue(report.Id);
+        return Accepted(new { aiStatus = AiExplanationStatus.Pending.ToString() });
     }
 
     // ---------- helpers ----------

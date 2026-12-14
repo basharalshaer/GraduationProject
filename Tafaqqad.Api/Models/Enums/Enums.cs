@@ -14,5 +14,6 @@ public enum BookingStatus
 }
 public enum PaymentStatus { Pending, Paid, Released, Refunded }
 public enum ReportStatus { Draft, Issued }
+public enum AiExplanationStatus { None, Pending, Ready, Failed }   // E1: the AI explanation of an issued report
 public enum SectionRating { Ok, NeedsMaintenance, Bad }
 public enum PropertyType { Apartment, Villa, Commercial, Land }
