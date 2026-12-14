@@ -426,6 +426,13 @@ public class EngineerReportController : EngineerApiController
 
         var missing = FindMissing(types, report.Sections, report.Summary);
 
+        var itemTypes = await Db.SectionItemTypes.AsNoTracking().OrderBy(i => i.SortOrder).ToListAsync();
+        var savedItems = await Db.ReportItems.AsNoTracking()
+            .Where(i => i.ReportSection.ReportId == report.Id)
+            .OrderBy(i => i.CreatedAt).ThenBy(i => i.Id)
+            .ToListAsync();
+        var isDraft = report.Status == ReportStatus.Draft;
+
         return new EngineerReportDto
         {
             Id = report.Id,
@@ -447,18 +454,51 @@ public class EngineerReportController : EngineerApiController
                     SortOrder = t.SortOrder,
                     Rating = s?.Rating.ToString(),
                     Notes = s?.Notes,
-                    Photos = s is null ? new() : s.Photos
-                        .OrderBy(p => p.SortOrder)
-                        .Select(p => new ReportPhotoDto
-                        {
-                            Id = p.Id,
-                            Url = $"/api/report-photos/{p.Id}",
-                            Caption = p.Caption,
-                            SortOrder = p.SortOrder
-                        }).ToList()
+                    Photos = s is null ? new() : PhotoDtos(s.Photos),
+                    Items = BuildItems(t.Id, s, itemTypes, savedItems, isDraft)
                 };
             }).ToList()
         };
+    }
+
+    private static List<ReportPhotoDto> PhotoDtos(IEnumerable<ReportPhoto> photos) => photos
+        .OrderBy(p => p.SortOrder)
+        .Select(p => new ReportPhotoDto
+        {
+            Id = p.Id,
+            Url = $"/api/report-photos/{p.Id}",
+            Caption = p.Caption,
+            SortOrder = p.SortOrder
+        }).ToList();
+
+    /// The items of one section: the checklist in its order, then the engineer's extra problems.
+    /// A draft shows every checklist item; an issued report shows only the saved ones.
+    private static List<ReportItemDto> BuildItems(Guid sectionTypeId, ReportSection? section,
+        List<SectionItemType> itemTypes, List<ReportItem> savedItems, bool isDraft)
+    {
+        var saved = section is null
+            ? new List<ReportItem>()
+            : savedItems.Where(i => i.ReportSectionId == section.Id).ToList();
+
+        ReportItemDto Map(ReportItem? item, SectionItemType? type) => new()
+        {
+            Id = item?.Id,
+            ItemTypeId = type?.Id,
+            NameAr = type?.NameAr ?? item?.CustomName ?? string.Empty,
+            IsCustom = type is null,
+            Rating = item?.Rating?.ToString(),
+            Notes = item?.Notes,
+            Photos = item is null ? new() : PhotoDtos(section!.Photos.Where(p => p.ReportItemId == item.Id))
+        };
+
+        var items = new List<ReportItemDto>();
+        foreach (var type in itemTypes.Where(i => i.SectionTypeId == sectionTypeId))
+        {
+            var item = saved.FirstOrDefault(i => i.ItemTypeId == type.Id);
+            if (item is not null || isDraft) items.Add(Map(item, type));
+        }
+        items.AddRange(saved.Where(i => i.ItemTypeId is null).Select(i => Map(i, null)));
+        return items;
     }
 
     /// What is still missing before the report can be issued. One rule for the live report
