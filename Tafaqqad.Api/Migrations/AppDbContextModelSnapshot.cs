@@ -601,6 +601,44 @@ namespace Tafaqqad.Api.Migrations
                     b.ToTable("Properties");
                 });
 
+            modelBuilder.Entity("Tafaqqad.Api.Models.Entities.ReportItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CustomName")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<Guid?>("ItemTypeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<string>("Rating")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<Guid>("ReportSectionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ItemTypeId");
+
+                    b.HasIndex("ReportSectionId", "ItemTypeId")
+                        .IsUnique()
+                        .HasFilter("[ItemTypeId] IS NOT NULL");
+
+                    b.ToTable("ReportItems");
+                });
+
             modelBuilder.Entity("Tafaqqad.Api.Models.Entities.ReportPhoto", b =>
                 {
                     b.Property<Guid>("Id")
@@ -616,6 +654,9 @@ namespace Tafaqqad.Api.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
+                    b.Property<Guid?>("ReportItemId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<Guid>("ReportSectionId")
                         .HasColumnType("uniqueidentifier");
 
@@ -623,6 +664,8 @@ namespace Tafaqqad.Api.Migrations
                         .HasColumnType("int");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ReportItemId");
 
                     b.HasIndex("ReportSectionId");
 
@@ -727,6 +770,31 @@ namespace Tafaqqad.Api.Migrations
                         {
                             t.HasCheckConstraint("CK_Review_Rating", "[Rating] BETWEEN 1 AND 5");
                         });
+                });
+
+            modelBuilder.Entity("Tafaqqad.Api.Models.Entities.SectionItemType", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("NameAr")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<Guid>("SectionTypeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SectionTypeId", "NameAr")
+                        .IsUnique();
+
+                    b.ToTable("SectionItemTypes");
                 });
 
             modelBuilder.Entity("Tafaqqad.Api.Models.Entities.SectionType", b =>
@@ -994,13 +1062,38 @@ namespace Tafaqqad.Api.Migrations
                     b.Navigation("Client");
                 });
 
+            modelBuilder.Entity("Tafaqqad.Api.Models.Entities.ReportItem", b =>
+                {
+                    b.HasOne("Tafaqqad.Api.Models.Entities.SectionItemType", "ItemType")
+                        .WithMany()
+                        .HasForeignKey("ItemTypeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Tafaqqad.Api.Models.Entities.ReportSection", "ReportSection")
+                        .WithMany()
+                        .HasForeignKey("ReportSectionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ItemType");
+
+                    b.Navigation("ReportSection");
+                });
+
             modelBuilder.Entity("Tafaqqad.Api.Models.Entities.ReportPhoto", b =>
                 {
+                    b.HasOne("Tafaqqad.Api.Models.Entities.ReportItem", "ReportItem")
+                        .WithMany()
+                        .HasForeignKey("ReportItemId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
                     b.HasOne("Tafaqqad.Api.Models.Entities.ReportSection", "ReportSection")
                         .WithMany("Photos")
                         .HasForeignKey("ReportSectionId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("ReportItem");
 
                     b.Navigation("ReportSection");
                 });
@@ -1060,6 +1153,17 @@ namespace Tafaqqad.Api.Migrations
                     b.Navigation("Client");
 
                     b.Navigation("Office");
+                });
+
+            modelBuilder.Entity("Tafaqqad.Api.Models.Entities.SectionItemType", b =>
+                {
+                    b.HasOne("Tafaqqad.Api.Models.Entities.SectionType", "SectionType")
+                        .WithMany()
+                        .HasForeignKey("SectionTypeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("SectionType");
                 });
 
             modelBuilder.Entity("Tafaqqad.Api.Models.Entities.Booking", b =>

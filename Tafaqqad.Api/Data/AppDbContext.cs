@@ -24,6 +24,8 @@ public class AppDbContext : DbContext
     public DbSet<InspectionReport> InspectionReports => Set<InspectionReport>();
     public DbSet<ReportSection> ReportSections => Set<ReportSection>();
     public DbSet<ReportPhoto> ReportPhotos => Set<ReportPhoto>();
+    public DbSet<SectionItemType> SectionItemTypes => Set<SectionItemType>();
+    public DbSet<ReportItem> ReportItems => Set<ReportItem>();
     public DbSet<Review> Reviews => Set<Review>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
@@ -43,6 +45,7 @@ public class AppDbContext : DbContext
         cb.Properties<ReportStatus>().HaveConversion<string>().HaveMaxLength(30);
         cb.Properties<AiExplanationStatus>().HaveConversion<string>().HaveMaxLength(30);
         cb.Properties<SectionRating>().HaveConversion<string>().HaveMaxLength(30);
+        cb.Properties<ItemRating>().HaveConversion<string>().HaveMaxLength(30);
 
         cb.Properties<decimal>().HavePrecision(18, 2);   // money and areas
     }
@@ -199,6 +202,26 @@ public class AppDbContext : DbContext
             e.Property(x => x.Caption).HasMaxLength(200);
             e.HasOne(x => x.ReportSection).WithMany(s => s.Photos).HasForeignKey(x => x.ReportSectionId)
              .OnDelete(DeleteBehavior.Cascade);
+            // NoAction: photos already cascade from the section (SQL Server refuses a second cascade path)
+            e.HasOne(x => x.ReportItem).WithMany().HasForeignKey(x => x.ReportItemId)
+             .OnDelete(DeleteBehavior.NoAction);
+        });
+
+        b.Entity<SectionItemType>(e =>
+        {
+            e.Property(x => x.NameAr).HasMaxLength(150);
+            e.HasIndex(x => new { x.SectionTypeId, x.NameAr }).IsUnique();
+            e.HasOne(x => x.SectionType).WithMany().HasForeignKey(x => x.SectionTypeId);
+        });
+
+        b.Entity<ReportItem>(e =>
+        {
+            e.Property(x => x.CustomName).HasMaxLength(150);
+            e.Property(x => x.Notes).HasMaxLength(2000);
+            e.HasIndex(x => new { x.ReportSectionId, x.ItemTypeId }).IsUnique();   // a checklist item once per section
+            e.HasOne(x => x.ReportSection).WithMany().HasForeignKey(x => x.ReportSectionId)
+             .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.ItemType).WithMany().HasForeignKey(x => x.ItemTypeId);
         });
 
         // ---- Reviews and audit ----

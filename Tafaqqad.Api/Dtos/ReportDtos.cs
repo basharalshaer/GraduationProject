@@ -19,6 +19,21 @@ public class ReportSectionDto
     public string? Rating { get; set; }                  // null = not rated yet; Ok, NeedsMaintenance, Bad
     public string? Notes { get; set; }
     public List<ReportPhotoDto> Photos { get; set; } = new();
+
+    /// The checklist of the section. A draft lists every checklist item (saved or not) then the extra problems;
+    /// an issued report lists only what was saved, so reports written before the checklist have none.
+    public List<ReportItemDto> Items { get; set; } = new();
+}
+
+public class ReportItemDto
+{
+    public Guid? Id { get; set; }                        // null = nothing saved for this checklist item yet
+    public Guid? ItemTypeId { get; set; }                // null = an extra problem added by the engineer
+    public string NameAr { get; set; } = string.Empty;
+    public bool IsCustom { get; set; }
+    public string? Rating { get; set; }                  // null = not rated; Ok, NeedsMaintenance, Bad, NotApplicable
+    public string? Notes { get; set; }
+    public List<ReportPhotoDto> Photos { get; set; } = new();
 }
 
 public class EngineerReportDto
