@@ -230,7 +230,15 @@ These rules hold on every endpoint that touches bookings, so the client pages, t
 
 **Payment methods** (`POST /api/client/bookings/{id}/pay`): only `card` (the default when none is sent) and `cliq`. The fake gateway's `test-decline` is accepted **only in Development**. Anything else returns **400** `INVALID_PAYMENT_METHOD`.
 
-**Report checklist (in progress).** Each report section has a fixed list of items (`SectionItemTypes`, seeded by section name) and the engineer's answers go in `ReportItems`: `Ok`, `NeedsMaintenance`, `Bad` or `NotApplicable` (لا ينطبق), plus notes, extra problems with their own name, and photos (`ReportPhotos.ReportItemId`). `GET /api/engineer/inspections/{bookingId}/report` returns `items` next to each section: a draft lists the whole checklist, an issued report only what was saved. Saving items is not available yet; the section rating and the completeness rule work as before.
+**Report checklist.** Each report section has a fixed list of items (`SectionItemTypes`, seeded by section name) and the engineer's answers go in `ReportItems`: `Ok`, `NeedsMaintenance`, `Bad` or `NotApplicable` (لا ينطبق), plus notes, extra problems with their own name, and photos (`ReportPhotos.ReportItemId`). `GET /api/engineer/inspections/{bookingId}/report` returns `items` next to each section: a draft lists the whole checklist, an issued report only what was saved. 
+
+| Call (under `…/report`) | What it does |
+|---|---|
+| `PUT sections/{sectionTypeId}/items` | Saves one item: `itemTypeId` (checklist) or `itemId` (extra problem); neither + `name` adds a new one. `rating` and `notes` replace what was saved. Returns the whole report. |
+| `DELETE items/{itemId}` | Deletes an extra problem and its photos (a checklist item can't be deleted). |
+| `POST sections/{sectionTypeId}/photos` with `ItemId` | A photo of one item (3 per item; the section itself keeps its 6). |
+
+A section with items takes its rating from them: the worst one wins, `NotApplicable` only when **every** item is, otherwise it isn't rated yet. Setting such a section's rating with `PUT …/report` returns `SECTION_HAS_ITEMS` (its notes can still be sent, without `rating`). A `NotApplicable` section is left out of the score. Up to 10 extra problems per section. A report with no items at all works with the section ratings, as before.
 
 **Report completeness.** One rule decides when a report can be issued, and the live report (`missing` list) shows the same thing the issue endpoint checks:
 
@@ -239,6 +247,9 @@ These rules hold on every endpoint that touches bookings, so the client pages, t
 | A section's Arabic name | That section isn't rated yet |
 | `NOTES:` + the section's Arabic name | The section is `NeedsMaintenance` or `Bad` but has no note (a problem must be explained) |
 | `SUMMARY` | No summary written |
+| `ITEM:` section/item | Checklist reports: the item isn't rated |
+| `ITEM_NOTES:` section/item | Checklist reports: a `NeedsMaintenance` or `Bad` item has no note |
+| `NOTHING_APPLICABLE` | Checklist reports: every item is `NotApplicable` |
 
 `POST /api/engineer/inspections/{bookingId}/report/issue` returns **409** `REPORT_INCOMPLETE` with the `missing` list while anything is left.
 

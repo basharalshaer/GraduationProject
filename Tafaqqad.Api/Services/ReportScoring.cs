@@ -14,10 +14,14 @@ public static class ReportScoring
     };
 
     /// Weighted average of the rated sections (weights come from SectionType.Weight).
-    /// Returns null when nothing is rated yet.
-    public static int? Calculate(IEnumerable<(decimal Weight, SectionRating Rating)> rated)
+    /// Returns null when there is nothing to score.
+    public static int? Calculate(IEnumerable<(decimal Weight, SectionRating? Rating)> sections)
     {
-        var list = rated.ToList();
+        // Unrated and «لا ينطبق» sections are left out: the other weights share the score
+        var list = sections
+            .Where(x => x.Rating is not null && x.Rating != SectionRating.NotApplicable)
+            .Select(x => (x.Weight, Rating: x.Rating!.Value))
+            .ToList();
         var totalWeight = list.Sum(x => x.Weight);
         if (list.Count == 0 || totalWeight <= 0) return null;
 

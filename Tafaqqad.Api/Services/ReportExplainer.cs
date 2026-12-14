@@ -226,7 +226,8 @@ public static class ReportPrompt
         You write the detailed explanation part of a property inspection report for the property owner,
         who is not an expert. You receive the engineer's findings as JSON: property facts, the inspection
         date, the overall score, the engineer's summary, and for each section a rating
-        (Ok = sound, NeedsMaintenance = needs maintenance, Bad = bad condition), the engineer's notes and the
+        (Ok = sound, NeedsMaintenance = needs maintenance, Bad = bad condition, NotApplicable = the property has
+        nothing of this kind to inspect; it needs no action), the engineer's notes and the
         number of photos the engineer attached.
 
         Rules:
@@ -249,7 +250,7 @@ public static class ReportPrompt
           claims such as "ready for use" or "no problems at all" that the engineer did not write.
         - "overview" is 3 to 5 sentences about the overall condition, consistent with the overall score.
         - "priorities" lists only the sections that need action, most urgent first, each with a short
-          "reason". It is empty when every section is Ok.
+          "reason". It is empty when every section is Ok or NotApplicable.
         - Refer to sections by their "index" from the input, in "sectionIndex".
         """;
 

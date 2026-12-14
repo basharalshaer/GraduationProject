@@ -12,7 +12,7 @@ public class ReportSection
     public Guid SectionTypeId { get; set; }
     public SectionType SectionType { get; set; } = null!;
 
-    public SectionRating Rating { get; set; } = SectionRating.Ok;
+    public SectionRating? Rating { get; set; }        // null = not rated yet (only checklist items saved so far)
     public string? Notes { get; set; }
 
     public ICollection<ReportPhoto> Photos { get; set; } = new List<ReportPhoto>();

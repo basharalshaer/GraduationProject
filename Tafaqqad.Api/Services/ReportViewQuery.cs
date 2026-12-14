@@ -35,7 +35,7 @@ public static class ReportViewQuery
                 Sections = x.Sections.Select(s => new
                 {
                     s.SectionTypeId,
-                    Rating = s.Rating.ToString(),
+                    s.Rating,
                     s.Notes,
                     Photos = s.Photos
                         .OrderBy(p => p.SortOrder)
@@ -78,7 +78,7 @@ public static class ReportViewQuery
                     NameAr = t.NameAr,
                     Weight = t.Weight,
                     SortOrder = t.SortOrder,
-                    Rating = s?.Rating,
+                    Rating = s?.Rating?.ToString(),
                     Notes = s?.Notes,
                     Photos = s is null ? new() : s.Photos.Select(p => new ReportPhotoDto
                     {

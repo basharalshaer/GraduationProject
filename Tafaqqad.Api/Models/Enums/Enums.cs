@@ -15,6 +15,7 @@ public enum BookingStatus
 public enum PaymentStatus { Pending, Paid, Released, Refunded }
 public enum ReportStatus { Draft, Issued }
 public enum AiExplanationStatus { None, Pending, Ready, Failed }   // E1: the AI explanation of an issued report
-public enum SectionRating { Ok, NeedsMaintenance, Bad }
+// NotApplicable only comes from the checklist: every item of the section was «لا ينطبق»
+public enum SectionRating { Ok, NeedsMaintenance, Bad, NotApplicable }
 public enum ItemRating { Ok, NeedsMaintenance, Bad, NotApplicable }   // NotApplicable = "لا ينطبق"
 public enum PropertyType { Apartment, Villa, Commercial, Land }
