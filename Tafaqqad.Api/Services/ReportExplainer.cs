@@ -228,7 +228,8 @@ public static class ReportPrompt
         date, the overall score, the engineer's summary, and for each section a rating
         (Ok = sound, NeedsMaintenance = needs maintenance, Bad = bad condition, NotApplicable = the property has
         nothing of this kind to inspect; it needs no action), the engineer's notes and the
-        number of photos the engineer attached.
+        number of photos the engineer attached. A section may also list its items (name, rating, engineer's notes):
+        the parts that were checked. The section's rating is then the worst of its items.
 
         Rules:
         - Write in clear Modern Standard Arabic for a non-expert, in short sentences.
@@ -246,6 +247,8 @@ public static class ReportPrompt
           Immediate. Use Monitor when the notes say the problem is minor or not urgent, Soon when it needs
           repair but nothing says it is serious, and Immediate only for a safety-related or fast-worsening
           problem that the notes themselves describe.
+        - When a section has items, explain the ones that need maintenance or are bad, using their names and notes,
+          and do not list the sound ones one by one. "The notes" below means the section's and its items' notes.
         - When a section has no notes, say only that the engineer rated it and wrote no remarks. Do not add
           claims such as "ready for use" or "no problems at all" that the engineer did not write.
         - "overview" is 3 to 5 sentences about the overall condition, consistent with the overall score.
@@ -279,7 +282,13 @@ public static class ReportPrompt
                 name = s.NameAr,
                 rating = s.Rating,
                 engineerNotes = s.Notes,
-                photoCount = s.Photos.Count
+                photoCount = s.Photos.Count,
+                items = s.Items.Select(item => new
+                {
+                    name = item.NameAr,
+                    rating = item.Rating,
+                    engineerNotes = item.Notes
+                })
             })
         };
         return JsonSerializer.Serialize(input, new JsonSerializerOptions

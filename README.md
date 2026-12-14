@@ -230,7 +230,7 @@ These rules hold on every endpoint that touches bookings, so the client pages, t
 
 **Payment methods** (`POST /api/client/bookings/{id}/pay`): only `card` (the default when none is sent) and `cliq`. The fake gateway's `test-decline` is accepted **only in Development**. Anything else returns **400** `INVALID_PAYMENT_METHOD`.
 
-**Report checklist.** Each report section has a fixed list of items (`SectionItemTypes`, seeded by section name) and the engineer's answers go in `ReportItems`: `Ok`, `NeedsMaintenance`, `Bad` or `NotApplicable` (غير موجود), plus notes, extra problems with their own name, and photos (`ReportPhotos.ReportItemId`). `GET /api/engineer/inspections/{bookingId}/report` returns `items` next to each section: a draft lists the whole checklist, an issued report only what was saved. 
+**Report checklist.** Each report section has a fixed list of items (`SectionItemTypes`, seeded by section name) and the engineer's answers go in `ReportItems`: `Ok`, `NeedsMaintenance`, `Bad` or `NotApplicable` (غير موجود), plus notes, extra problems with their own name, and photos (`ReportPhotos.ReportItemId`). `GET /api/engineer/inspections/{bookingId}/report` returns `items` next to each section: a draft lists the whole checklist, an issued report only what was saved. The client's and the office's report views, the PDF and the AI explanation include the saved items. 
 
 | Call (under `…/report`) | What it does |
 |---|---|
