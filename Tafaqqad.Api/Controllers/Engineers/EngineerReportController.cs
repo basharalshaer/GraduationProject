@@ -301,29 +301,33 @@ public class EngineerReportController : EngineerApiController
         await Db.SaveChangesAsync();
 
         // E1: the explanation is made in the background; issuing never waits for it
-        if (report.AiStatus == AiExplanationStatus.Pending) _aiQueue.Enqueue(report.Id);
+        if (report.AiStatus == AiExplanationStatus.Pending)
+        {
+            // The worker builds the final PDF (with the explanation) and emails the client when it is done
+            _aiQueue.Enqueue(report.Id, notifyClient: true);
+        }
+        else
+        {
+            // C1c: build the PDF now so the first download is instant. The report is already issued and
+            // saved, so a failure here only logs; the download endpoint creates the file when asked.
+            try
+            {
+                await _pdf.EnsurePdfAsync(report.Id);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not create the PDF of report {ReportNo} at issue time", report.ReportNo);
+            }
 
-        // C1c: build the PDF now so the first download is instant. The report is already issued and
-        // saved, so a failure here only logs; the download endpoint creates the file when asked.
-        try
-        {
-            await _pdf.EnsurePdfAsync(report.Id);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Could not create the PDF of report {ReportNo} at issue time", report.ReportNo);
-        }
-
-        try
-        {
-            await _email.SendAsync(booking.Client.Email, "تقرير فحص العقار جاهز - تفقّد",
-                $"مرحباً {booking.Client.FullName}،{Environment.NewLine}" +
-                $"تقرير فحص العقار جاهز. رقم التقرير: {report.ReportNo}، التقييم العام: {report.OverallScore}/100.{Environment.NewLine}" +
-                "يمكنك الاطلاع عليه من صفحة حجوزاتي، ويسعدنا تقييمك للمكتب.");
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Could not email client about issued report {ReportNo}", report.ReportNo);
+            try
+            {
+                await _email.SendAsync(booking.Client.Email, ReportMessages.ClientReadySubject,
+                    ReportMessages.ClientReadyBody(booking.Client.FullName, report.ReportNo, report.OverallScore, withExplanation: false));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not email client about issued report {ReportNo}", report.ReportNo);
+            }
         }
 
         return Ok(await BuildDtoAsync(report));
@@ -360,7 +364,7 @@ public class EngineerReportController : EngineerApiController
         if (changed == 0)
             return Conflict(new { message = "The explanation is already being made or is done.", code = "AI_ALREADY_REQUESTED" });
 
-        _aiQueue.Enqueue(report.Id);
+        _aiQueue.Enqueue(report.Id, notifyClient: false);   // the client was emailed when it was issued
         return Accepted(new { aiStatus = AiExplanationStatus.Pending.ToString() });
     }
 
