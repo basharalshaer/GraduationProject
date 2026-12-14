@@ -15,6 +15,8 @@ public class EngineerReportController : EngineerApiController
 {
     private const long MaxPhotoBytes = 5 * 1024 * 1024;   // 5 MB
     private const int MaxPhotosPerSection = 6;
+    private const int MaxPhotosPerItem = 3;
+    private const int MaxExtraItemsPerSection = 10;
 
     private readonly IFileStorage _files;
     private readonly IAppEmailSender _email;
@@ -79,7 +81,8 @@ public class EngineerReportController : EngineerApiController
     }
 
     /// <summary>Saves the summary and/or some sections of the draft (rating + notes). Safe for autosave.</summary>
-    /// <remarks>Error codes: REPORT_NOT_STARTED, REPORT_ISSUED, NOT_IN_PROGRESS, UNKNOWN_SECTION, INVALID_RATING, DUPLICATE_SECTION.</remarks>
+    /// <remarks>Error codes: REPORT_NOT_STARTED, REPORT_ISSUED, NOT_IN_PROGRESS, UNKNOWN_SECTION, INVALID_RATING,
+    /// DUPLICATE_SECTION, SECTION_HAS_ITEMS.</remarks>
     [HttpPut]
     public async Task<IActionResult> Save(Guid bookingId, SaveReportRequest req)
     {
@@ -99,7 +102,12 @@ public class EngineerReportController : EngineerApiController
 
         // 1) Validate everything before changing anything
         var types = await Db.SectionTypes.AsNoTracking().ToDictionaryAsync(t => t.Id);
-        var parsed = new List<(Guid TypeId, SectionRating Rating, string? Notes)>();
+        var withItems = await Db.ReportItems
+            .Where(i => i.ReportSection.ReportId == report.Id)
+            .Select(i => i.ReportSection.SectionTypeId)
+            .Distinct()
+            .ToListAsync();
+        var parsed = new List<(Guid TypeId, SectionRating? Rating, string? Notes)>();
         var seen = new HashSet<Guid>();
 
         foreach (var item in req.Sections ?? new List<SaveReportSectionItem>())
@@ -109,14 +117,30 @@ public class EngineerReportController : EngineerApiController
                 return BadRequest(new { message = $"Unknown section '{typeId}'.", code = "UNKNOWN_SECTION" });
             if (!seen.Add(typeId))
                 return BadRequest(new { message = "A section appears twice.", code = "DUPLICATE_SECTION" });
-            if (!Enum.TryParse<SectionRating>(item.Rating, ignoreCase: true, out var rating) || !Enum.IsDefined(rating))
+            var notes = string.IsNullOrWhiteSpace(item.Notes) ? null : item.Notes.Trim();
+
+            // Checklist items decide the rating of their section; only its notes are set here
+            if (withItems.Contains(typeId))
+            {
+                if (!string.IsNullOrWhiteSpace(item.Rating))
+                    return BadRequest(new
+                    {
+                        message = "This section is rated by its checklist items.",
+                        code = "SECTION_HAS_ITEMS"
+                    });
+                parsed.Add((typeId, null, notes));
+                continue;
+            }
+
+            if (!Enum.TryParse<SectionRating>(item.Rating, ignoreCase: true, out var rating) || !Enum.IsDefined(rating)
+                || rating == SectionRating.NotApplicable)
                 return BadRequest(new
                 {
                     message = $"Unknown rating '{item.Rating}'. Use Ok, NeedsMaintenance or Bad.",
                     code = "INVALID_RATING"
                 });
 
-            parsed.Add((typeId, rating, string.IsNullOrWhiteSpace(item.Notes) ? null : item.Notes.Trim()));
+            parsed.Add((typeId, rating, notes));
         }
 
         // 2) Upsert the sections
@@ -128,7 +152,7 @@ public class EngineerReportController : EngineerApiController
                 section = new ReportSection { Id = Guid.NewGuid(), ReportId = report.Id, SectionTypeId = typeId };
                 Db.ReportSections.Add(section);   // explicit Add = INSERT (a set Id via the collection is treated as an existing row)
             }
-            section.Rating = rating;
+            if (rating is not null) section.Rating = rating;
             section.Notes = notes;
         }
 
@@ -139,9 +163,140 @@ public class EngineerReportController : EngineerApiController
         await Db.SaveChangesAsync();
         return Ok(await BuildDtoAsync(report));
     }
-    /// <summary>Uploads a photo (JPG or PNG, up to 5 MB) to a section that is already rated.</summary>
+    /// <summary>Saves one checklist item or extra problem (rating + notes). Returns the whole report.</summary>
+    /// <remarks>
+    /// The section's rating follows its items: the worst one wins, and «لا ينطبق» only when every item is.
+    /// Error codes: REPORT_NOT_STARTED, REPORT_ISSUED, NOT_IN_PROGRESS, UNKNOWN_SECTION, UNKNOWN_ITEM,
+    /// INVALID_RATING, NAME_REQUIRED, DUPLICATE_ITEM, TOO_MANY_ITEMS.
+    /// </remarks>
+    [HttpPut("sections/{sectionTypeId:guid}/items")]
+    public async Task<IActionResult> SaveItem(Guid bookingId, Guid sectionTypeId, SaveReportItemRequest req)
+    {
+        var (report, error) = await FindDraftAsync(bookingId);
+        if (error is not null) return error;
+
+        if (!await Db.SectionTypes.AnyAsync(t => t.Id == sectionTypeId))
+            return BadRequest(new { message = $"Unknown section '{sectionTypeId}'.", code = "UNKNOWN_SECTION" });
+
+        ItemRating? rating = null;
+        if (!string.IsNullOrWhiteSpace(req.Rating))
+        {
+            if (!Enum.TryParse<ItemRating>(req.Rating, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+                return BadRequest(new
+                {
+                    message = $"Unknown rating '{req.Rating}'. Use Ok, NeedsMaintenance, Bad or NotApplicable.",
+                    code = "INVALID_RATING"
+                });
+            rating = parsed;
+        }
+
+        var itemTypes = await Db.SectionItemTypes.AsNoTracking()
+            .Where(i => i.SectionTypeId == sectionTypeId).ToListAsync();
+        if (req.ItemTypeId is not null && itemTypes.All(i => i.Id != req.ItemTypeId))
+            return NotFound(new { message = "This item is not part of the section.", code = "UNKNOWN_ITEM" });
+
+        var name = string.IsNullOrWhiteSpace(req.Name) ? null : req.Name.Trim();
+        if (req.ItemTypeId is null && req.ItemId is null && name is null)
+            return BadRequest(new { message = "Write the name of the problem.", code = "NAME_REQUIRED" });
+
+        var notes = string.IsNullOrWhiteSpace(req.Notes) ? null : req.Notes.Trim();
+
+        // Quick clicks can save two items of a new section at once: the unique index refuses the
+        // second insert, so read again and retry.
+        for (var attempt = 0; ; attempt++)
+        {
+            var section = report!.Sections.FirstOrDefault(s => s.SectionTypeId == sectionTypeId);
+            if (section is null)
+            {
+                section = new ReportSection { Id = Guid.NewGuid(), ReportId = report.Id, SectionTypeId = sectionTypeId };
+                Db.ReportSections.Add(section);
+            }
+            var items = await Db.ReportItems.Where(i => i.ReportSectionId == section.Id).ToListAsync();
+
+            var item = req.ItemTypeId is not null ? items.FirstOrDefault(i => i.ItemTypeId == req.ItemTypeId)
+                : req.ItemId is not null ? items.FirstOrDefault(i => i.Id == req.ItemId)
+                : null;
+            if (req.ItemTypeId is null && req.ItemId is not null && item is null)
+                return NotFound(new { message = "Item not found.", code = "UNKNOWN_ITEM" });
+
+            // An extra problem: a new one needs room, and its name must be new in the section
+            var isExtra = req.ItemTypeId is null && (item is null || item.ItemTypeId is null);
+            if (isExtra && name is not null && items.Any(i => i != item && i.CustomName == name))
+                return Conflict(new { message = "This problem is already in the section.", code = "DUPLICATE_ITEM" });
+            if (isExtra && item is null && items.Count(i => i.ItemTypeId is null) >= MaxExtraItemsPerSection)
+                return Conflict(new
+                {
+                    message = $"A section can have up to {MaxExtraItemsPerSection} extra problems.",
+                    code = "TOO_MANY_ITEMS"
+                });
+
+            if (item is null)
+            {
+                item = new ReportItem
+                {
+                    Id = Guid.NewGuid(),
+                    ReportSectionId = section.Id,
+                    ItemTypeId = req.ItemTypeId,
+                    CustomName = req.ItemTypeId is null ? name : null,
+                    CreatedAt = DateTime.UtcNow
+                };
+                Db.ReportItems.Add(item);
+                items.Add(item);
+            }
+            else if (isExtra && name is not null)
+            {
+                item.CustomName = name;
+            }
+            item.Rating = rating;
+            item.Notes = notes;
+            section.Rating = DeriveRating(itemTypes, items);
+
+            try
+            {
+                await Db.SaveChangesAsync();
+                return Ok(await BuildDtoAsync(report));
+            }
+            catch (DbUpdateException) when (attempt < 3)
+            {
+                Db.ChangeTracker.Clear();
+                report = await LoadReportAsync(bookingId, track: true);
+            }
+        }
+    }
+
+    /// <summary>Deletes an extra problem and its photos. A checklist item can't be deleted (clear its rating).</summary>
+    /// <remarks>Error codes: REPORT_NOT_STARTED, REPORT_ISSUED, NOT_IN_PROGRESS, UNKNOWN_ITEM, ITEM_NOT_CUSTOM.</remarks>
+    [HttpDelete("items/{itemId:guid}")]
+    public async Task<IActionResult> DeleteItem(Guid bookingId, Guid itemId)
+    {
+        var (report, error) = await FindDraftAsync(bookingId);
+        if (error is not null) return error;
+
+        var item = await Db.ReportItems
+            .FirstOrDefaultAsync(i => i.Id == itemId && i.ReportSection.ReportId == report!.Id);
+        if (item is null) return NotFound(new { message = "Item not found.", code = "UNKNOWN_ITEM" });
+        if (item.ItemTypeId is not null)
+            return BadRequest(new { message = "A checklist item can't be deleted.", code = "ITEM_NOT_CUSTOM" });
+
+        var section = report!.Sections.First(s => s.Id == item.ReportSectionId);
+        var photos = section.Photos.Where(p => p.ReportItemId == item.Id).ToList();
+        var itemTypes = await Db.SectionItemTypes.AsNoTracking()
+            .Where(i => i.SectionTypeId == section.SectionTypeId).ToListAsync();
+        var rest = await Db.ReportItems.AsNoTracking()
+            .Where(i => i.ReportSectionId == section.Id && i.Id != item.Id).ToListAsync();
+
+        Db.ReportPhotos.RemoveRange(photos);
+        Db.ReportItems.Remove(item);
+        section.Rating = DeriveRating(itemTypes, rest);
+        await Db.SaveChangesAsync();
+        foreach (var photo in photos) _files.DeleteFile(photo.FileUrl);   // only after the rows are gone
+
+        return Ok(await BuildDtoAsync(report));
+    }
+
+    /// <summary>Uploads a photo (JPG or PNG, up to 5 MB) to a saved section, or to one of its saved items.</summary>
     /// <remarks>Error codes: REPORT_NOT_STARTED, REPORT_ISSUED, NOT_IN_PROGRESS, SECTION_NOT_SAVED,
-    /// TOO_MANY_PHOTOS, EMPTY_FILE, FILE_TOO_LARGE, NOT_AN_IMAGE.</remarks>
+    /// UNKNOWN_ITEM, TOO_MANY_PHOTOS, EMPTY_FILE, FILE_TOO_LARGE, NOT_AN_IMAGE.</remarks>
     [HttpPost("sections/{sectionTypeId:guid}/photos")]
     [EnableRateLimiting("photo-upload")]
     [RequestSizeLimit(MaxPhotoBytes + 64 * 1024)]   // the file + the form fields
@@ -164,8 +319,18 @@ public class EngineerReportController : EngineerApiController
         var section = report.Sections.FirstOrDefault(s => s.SectionTypeId == sectionTypeId);
         if (section is null)
             return Conflict(new { message = "Rate this section before adding photos.", code = "SECTION_NOT_SAVED" });
-        if (section.Photos.Count >= MaxPhotosPerSection)
-            return Conflict(new { message = $"A section can have up to {MaxPhotosPerSection} photos.", code = "TOO_MANY_PHOTOS" });
+        if (form.ItemId is not null
+            && !await Db.ReportItems.AnyAsync(i => i.Id == form.ItemId && i.ReportSectionId == section.Id))
+            return NotFound(new { message = "Item not found.", code = "UNKNOWN_ITEM" });
+
+        // Counted separately: the section's own photos, and each item's photos
+        var maxPhotos = form.ItemId is null ? MaxPhotosPerSection : MaxPhotosPerItem;
+        if (section.Photos.Count(p => p.ReportItemId == form.ItemId) >= maxPhotos)
+            return Conflict(new
+            {
+                message = $"A {(form.ItemId is null ? "section" : "item")} can have up to {maxPhotos} photos.",
+                code = "TOO_MANY_PHOTOS"
+            });
 
         // Check the file itself: size, then the real type from its first bytes
         if (form.File.Length == 0)
@@ -182,6 +347,7 @@ public class EngineerReportController : EngineerApiController
         {
             Id = Guid.NewGuid(),
             ReportSectionId = section.Id,
+            ReportItemId = form.ItemId,
             FileUrl = storedPath,                                   // relative path inside Uploads/
             Caption = string.IsNullOrWhiteSpace(form.Caption) ? null : form.Caption.Trim(),
             SortOrder = section.Photos.Count == 0 ? 1 : section.Photos.Max(p => p.SortOrder) + 1
@@ -237,6 +403,8 @@ public class EngineerReportController : EngineerApiController
     /// completes the booking and releases the payment to the office. This can't be undone.</summary>
     /// <remarks>
     /// Complete = every section rated, a note on every section that isn't Ok, and a summary.
+    /// With checklist items: every item rated, a note on every item that needs maintenance or is bad,
+    /// at least one item that applies, and a summary.
     /// Error codes: REPORT_NOT_STARTED, REPORT_ISSUED, NOT_IN_PROGRESS, REPORT_INCOMPLETE (with "missing").
     /// </remarks>
     [HttpPost("issue")]
@@ -263,7 +431,13 @@ public class EngineerReportController : EngineerApiController
 
         // 1) Is it complete? (same rule as the live report in BuildDtoAsync)
         var types = await Db.SectionTypes.AsNoTracking().OrderBy(t => t.SortOrder).ToListAsync();
-        var missing = FindMissing(types, report.Sections, report.Summary);
+        var itemTypes = await Db.SectionItemTypes.AsNoTracking().OrderBy(i => i.SortOrder).ToListAsync();
+        var items = await Db.ReportItems.AsNoTracking()
+            .Where(i => i.ReportSection.ReportId == report.Id)
+            .OrderBy(i => i.CreatedAt).ThenBy(i => i.Id)
+            .ToListAsync();
+        ApplyItemRatings(report, itemTypes, items);   // saved with the report below
+        var missing = FindMissing(types, itemTypes, report, items);
 
         if (missing.Count > 0)
             return Conflict(new { message = "The report is not complete yet.", code = "REPORT_INCOMPLETE", missing });
@@ -370,6 +544,50 @@ public class EngineerReportController : EngineerApiController
 
     // ---------- helpers ----------
 
+    /// My draft report of an inspection that is in progress (tracked), or the refusal to return.
+    private async Task<(InspectionReport? Report, IActionResult? Error)> FindDraftAsync(Guid bookingId)
+    {
+        var me = await GetMyEngineerAsync();
+        if (me is null) return (null, EngineerInactive());
+
+        var booking = await FindMyBookingAsync(bookingId, me.Id);
+        if (booking is null) return (null, NotFound(new { message = "Inspection not found." }));
+
+        var report = await LoadReportAsync(bookingId, track: true);
+        if (report is null)
+            return (null, NotFound(new { message = "The report hasn't been started yet.", code = "REPORT_NOT_STARTED" }));
+        if (report.Status == ReportStatus.Issued)
+            return (null, Conflict(new { message = "An issued report can't be changed.", code = "REPORT_ISSUED" }));
+        if (booking.Status != BookingStatus.InProgress)
+            return (null, Conflict(new { message = $"The inspection is {booking.Status}.", code = "NOT_IN_PROGRESS" }));
+
+        return (report, null);
+    }
+
+    /// A section's rating from its items. The worst one wins; «لا ينطبق» needs every item (the whole
+    /// checklist and the extra problems) to be so; otherwise the section isn't rated yet.
+    private static SectionRating? DeriveRating(IEnumerable<SectionItemType> itemTypes, List<ReportItem> items)
+    {
+        if (items.Any(i => i.Rating == ItemRating.Bad)) return SectionRating.Bad;
+        if (items.Any(i => i.Rating == ItemRating.NeedsMaintenance)) return SectionRating.NeedsMaintenance;
+        if (items.Any(i => i.Rating == ItemRating.Ok)) return SectionRating.Ok;
+
+        var allNotApplicable = items.All(i => i.Rating == ItemRating.NotApplicable)
+            && itemTypes.All(t => items.Any(i => i.ItemTypeId == t.Id));
+        return allNotApplicable ? SectionRating.NotApplicable : null;
+    }
+
+    /// Sections that have items take their rating from them.
+    private static void ApplyItemRatings(InspectionReport report, List<SectionItemType> itemTypes, List<ReportItem> items)
+    {
+        foreach (var section in report.Sections)
+        {
+            var own = items.Where(i => i.ReportSectionId == section.Id).ToList();
+            if (own.Count > 0)
+                section.Rating = DeriveRating(itemTypes.Where(t => t.SectionTypeId == section.SectionTypeId), own);
+        }
+    }
+
     /// My booking, if it is confirmed work (Paid, InProgress or Completed).
     private Task<Booking?> FindMyBookingAsync(Guid bookingId, Guid engineerId) =>
         Db.Bookings.AsNoTracking().FirstOrDefaultAsync(b => b.Id == bookingId && b.EngineerId == engineerId
@@ -418,20 +636,19 @@ public class EngineerReportController : EngineerApiController
     private async Task<EngineerReportDto> BuildDtoAsync(InspectionReport report)
     {
         var types = await Db.SectionTypes.AsNoTracking().OrderBy(t => t.SortOrder).ToListAsync();
-        var byType = report.Sections.ToDictionary(s => s.SectionTypeId);
-
-        var rated = report.Sections
-            .Where(s => types.Any(t => t.Id == s.SectionTypeId))
-            .Select(s => (types.First(t => t.Id == s.SectionTypeId).Weight, s.Rating));
-
-        var missing = FindMissing(types, report.Sections, report.Summary);
-
         var itemTypes = await Db.SectionItemTypes.AsNoTracking().OrderBy(i => i.SortOrder).ToListAsync();
         var savedItems = await Db.ReportItems.AsNoTracking()
             .Where(i => i.ReportSection.ReportId == report.Id)
             .OrderBy(i => i.CreatedAt).ThenBy(i => i.Id)
             .ToListAsync();
         var isDraft = report.Status == ReportStatus.Draft;
+
+        if (isDraft) ApplyItemRatings(report, itemTypes, savedItems);
+        var byType = report.Sections.ToDictionary(s => s.SectionTypeId);
+        var rated = report.Sections
+            .Where(s => types.Any(t => t.Id == s.SectionTypeId))
+            .Select(s => (types.First(t => t.Id == s.SectionTypeId).Weight, s.Rating));
+        var missing = FindMissing(types, itemTypes, report, savedItems);
 
         return new EngineerReportDto
         {
@@ -452,7 +669,7 @@ public class EngineerReportController : EngineerApiController
                     NameAr = t.NameAr,
                     Weight = t.Weight,
                     SortOrder = t.SortOrder,
-                    Rating = s?.Rating.ToString(),
+                    Rating = s?.Rating?.ToString(),
                     Notes = s?.Notes,
                     Photos = s is null ? new() : PhotoDtos(s.Photos),
                     Items = BuildItems(t.Id, s, itemTypes, savedItems, isDraft)
@@ -501,20 +718,59 @@ public class EngineerReportController : EngineerApiController
         return items;
     }
 
-    /// What is still missing before the report can be issued. One rule for the live report
-    /// (GET/PUT, so the page can show it) and for Issue (which refuses while anything is missing):
+    /// What is still missing before the report can be issued (the live report shows it, Issue refuses
+    /// while anything is missing). A report with no items at all follows the section rule.
+    private static List<string> FindMissing(List<SectionType> types, List<SectionItemType> itemTypes,
+        InspectionReport report, List<ReportItem> items) => items.Count == 0
+            ? FindMissingSections(types, report.Sections, report.Summary)
+            : FindMissingItems(types, itemTypes, report, items);
+
+    /// The checklist rule:
+    /// - an item that isn't rated              -> "ITEM:section/item"
+    /// - a problem item without a note         -> "ITEM_NOTES:section/item"
+    /// - every item of every section is «لا ينطبق» -> "NOTHING_APPLICABLE"
+    /// - no summary                            -> "SUMMARY"
+    private static List<string> FindMissingItems(List<SectionType> types, List<SectionItemType> itemTypes,
+        InspectionReport report, List<ReportItem> items)
+    {
+        var missing = new List<string>();
+        var applies = false;
+        foreach (var t in types)
+        {
+            var section = report.Sections.FirstOrDefault(x => x.SectionTypeId == t.Id);
+            var own = items.Where(i => i.ReportSectionId == section?.Id).ToList();
+            var rows = itemTypes.Where(x => x.SectionTypeId == t.Id)
+                .Select(x => (Name: x.NameAr, Item: own.FirstOrDefault(i => i.ItemTypeId == x.Id)))
+                .Concat(own.Where(i => i.ItemTypeId is null)
+                    .Select(i => (Name: i.CustomName ?? string.Empty, Item: (ReportItem?)i)));
+
+            foreach (var (name, item) in rows)
+            {
+                if (item?.Rating is not { } rating) { missing.Add($"ITEM:{t.NameAr}/{name}"); continue; }
+                if (rating == ItemRating.NotApplicable) continue;
+                applies = true;
+                if (rating != ItemRating.Ok && string.IsNullOrWhiteSpace(item.Notes))
+                    missing.Add($"ITEM_NOTES:{t.NameAr}/{name}");
+            }
+        }
+        if (!applies && missing.Count == 0) missing.Add("NOTHING_APPLICABLE");
+        if (string.IsNullOrWhiteSpace(report.Summary)) missing.Add("SUMMARY");
+        return missing;
+    }
+
+    /// The section rule, for a report without checklist items:
     /// - a section that isn't rated  -> its Arabic name
     /// - a problem without a note     -> "NOTES:" + its Arabic name
     /// - no summary                   -> "SUMMARY"
-    private static List<string> FindMissing(IEnumerable<SectionType> types,
+    private static List<string> FindMissingSections(IEnumerable<SectionType> types,
         IEnumerable<ReportSection> sections, string? summary)
     {
         var missing = new List<string>();
         foreach (var t in types)
         {
             var s = sections.FirstOrDefault(x => x.SectionTypeId == t.Id);
-            if (s is null) missing.Add(t.NameAr);
-            else if (s.Rating != SectionRating.Ok && string.IsNullOrWhiteSpace(s.Notes))
+            if (s?.Rating is null) missing.Add(t.NameAr);
+            else if (s.Rating is SectionRating.NeedsMaintenance or SectionRating.Bad && string.IsNullOrWhiteSpace(s.Notes))
                 missing.Add($"NOTES:{t.NameAr}");          // a problem must be explained
         }
         if (string.IsNullOrWhiteSpace(summary)) missing.Add("SUMMARY");

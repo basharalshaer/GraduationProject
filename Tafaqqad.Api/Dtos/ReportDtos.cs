@@ -16,9 +16,9 @@ public class ReportSectionDto
     public string NameAr { get; set; } = string.Empty;
     public decimal Weight { get; set; }
     public int SortOrder { get; set; }
-    public string? Rating { get; set; }                  // null = not rated yet; Ok, NeedsMaintenance, Bad
+    public string? Rating { get; set; }                  // null = not rated yet; Ok, NeedsMaintenance, Bad, NotApplicable
     public string? Notes { get; set; }
-    public List<ReportPhotoDto> Photos { get; set; } = new();
+    public List<ReportPhotoDto> Photos { get; set; } = new();     // every photo of the section, item photos too
 
     /// The checklist of the section. A draft lists every checklist item (saved or not) then the extra problems;
     /// an issued report lists only what was saved, so reports written before the checklist have none.
@@ -44,15 +44,17 @@ public class EngineerReportDto
     public string Status { get; set; } = string.Empty;   // Draft or Issued
     public string? Summary { get; set; }
     public int? Score { get; set; }                      // live score of the rated sections
-    public bool IsComplete { get; set; }                 // all sections rated + summary written
-    public List<string> Missing { get; set; } = new();   // section names still to rate, and "SUMMARY"
+    public bool IsComplete { get; set; }                 // nothing is missing, so it can be issued
+    public List<string> Missing { get; set; } = new();   // see EngineerReportController: FindMissing
     public List<ReportSectionDto> Sections { get; set; } = new();
 }
 
 public class SaveReportSectionItem
 {
     [Required] public Guid? SectionTypeId { get; set; }
-    [Required] public string Rating { get; set; } = string.Empty;   // Ok, NeedsMaintenance, Bad
+    /// Ok, NeedsMaintenance or Bad. Required, except for a section with checklist items:
+    /// its rating comes from the items, so send only the notes.
+    public string? Rating { get; set; }
     [StringLength(2000)] public string? Notes { get; set; }
 }
 
@@ -65,8 +67,22 @@ public class SaveReportRequest
     [MaxLength(5)] public List<SaveReportSectionItem>? Sections { get; set; }
 }
 
+/// One item of a section. Say which one with ItemTypeId (checklist) or ItemId (an extra problem);
+/// neither of them + a Name adds a new extra problem. Rating and Notes replace what was saved.
+public class SaveReportItemRequest
+{
+    public Guid? ItemTypeId { get; set; }
+    public Guid? ItemId { get; set; }
+    [StringLength(150)] public string? Name { get; set; }
+    public string? Rating { get; set; }          // Ok, NeedsMaintenance, Bad, NotApplicable; empty = not rated
+    [StringLength(2000)] public string? Notes { get; set; }
+}
+
 public class UploadReportPhotoForm
 {
+    /// The photo belongs to this saved item of the section; empty = a photo of the section itself.
+    public Guid? ItemId { get; set; }
+
     [Required] public IFormFile File { get; set; } = null!;   // JPG or PNG, up to 5 MB
     [StringLength(200)] public string? Caption { get; set; }
 }
