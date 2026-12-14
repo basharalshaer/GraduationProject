@@ -167,6 +167,28 @@ public static class ReportPdfBuilder
             if (!string.IsNullOrWhiteSpace(s.Notes))
                 col.Item().Text(s.Notes);
 
+            // The section's own photos come before the items, so they don't look like the last item's
+            var itemPhotoIds = s.Items.SelectMany(i => i.Photos).Select(p => p.Id).ToHashSet();
+            PhotoRows(col, s.Photos.Where(p => !itemPhotoIds.Contains(p.Id)), photoPaths);
+
+            // The checklist items and the engineer's extra problems, each with its own note and photos
+            foreach (var item in s.Items)
+            {
+                var (itemLabel, itemColor) = RatingStyle(item.Rating);
+                col.Item().BorderTop(1).BorderColor(LineColor).PaddingTop(4).Column(ic =>
+                {
+                    ic.Spacing(3);
+                    ic.Item().Row(row =>
+                    {
+                        row.RelativeItem().Text(item.NameAr).SemiBold();
+                        row.AutoItem().Text(itemLabel).FontSize(10).Bold().FontColor(itemColor);
+                    });
+                    if (!string.IsNullOrWhiteSpace(item.Notes))
+                        ic.Item().Text(item.Notes).FontColor(Muted);
+                    PhotoRows(ic, item.Photos, photoPaths);
+                });
+            }
+
             // The AI's explanation of what the engineer wrote (the engineer's own text stays above, unchanged)
             if (ai is not null)
             {
@@ -186,27 +208,31 @@ public static class ReportPdfBuilder
                         ac.Item().Text(t => { t.Span("الإجراء المقترح: ").Bold(); t.Span(ai.Action); });
                 });
             }
-
-            // Only photos whose file is really there (a missing file is skipped, never fails the PDF)
-            var shown = s.Photos.Where(p => photoPaths.ContainsKey(p.Id)).ToList();
-            foreach (var chunk in shown.Chunk(3))
-            {
-                col.Item().Row(row =>
-                {
-                    row.Spacing(8);
-                    foreach (var p in chunk)
-                    {
-                        row.RelativeItem().Column(pc =>
-                        {
-                            pc.Item().Height(110).Image(photoPaths[p.Id]).FitArea();
-                            if (!string.IsNullOrWhiteSpace(p.Caption))
-                                pc.Item().Text(p.Caption).FontSize(9).FontColor(Muted);
-                        });
-                    }
-                    for (var i = chunk.Length; i < 3; i++) row.RelativeItem();   // keeps every photo the same width
-                });
-            }
         });
+    }
+
+    private static void PhotoRows(ColumnDescriptor col, IEnumerable<ReportPhotoDto> photos,
+        IReadOnlyDictionary<Guid, string> photoPaths)
+    {
+        // Only photos whose file is really there (a missing file is skipped, never fails the PDF)
+        var shown = photos.Where(p => photoPaths.ContainsKey(p.Id)).ToList();
+        foreach (var chunk in shown.Chunk(3))
+        {
+            col.Item().Row(row =>
+            {
+                row.Spacing(8);
+                foreach (var p in chunk)
+                {
+                    row.RelativeItem().Column(pc =>
+                    {
+                        pc.Item().Height(110).Image(photoPaths[p.Id]).FitArea();
+                        if (!string.IsNullOrWhiteSpace(p.Caption))
+                            pc.Item().Text(p.Caption).FontSize(9).FontColor(Muted);
+                    });
+                }
+                for (var i = chunk.Length; i < 3; i++) row.RelativeItem();   // keeps every photo the same width
+            });
+        }
     }
 
     // ---------- helpers ----------

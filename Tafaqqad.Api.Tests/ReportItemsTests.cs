@@ -188,6 +188,46 @@ public class ReportItemsTests
     }
 
     [Fact]
+    public async Task The_client_and_the_office_read_the_items_of_an_issued_report()
+    {
+        var (engineer, url, bookingId) = await NewDraftAsync();
+        var report = await RateAll(engineer, url, await engineer.GetFromJsonAsync<JsonElement>(url), "Ok");
+        report = await Rate(engineer, url, report, "الكهرباء", "التأريض", "Bad", "لا يوجد تأريض");
+        var electricity = Section(report, "الكهرباء");
+        var itemId = Item(report, "الكهرباء", "التأريض").GetProperty("id").GetGuid();
+        Assert.Equal(HttpStatusCode.Created, (await Upload(engineer, url, electricity, itemId)).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await Upload(engineer, url, electricity, null)).StatusCode);
+        (await engineer.PutAsJsonAsync(ItemsUrl(url, electricity), new { name = "سلك مكشوف", rating = "NeedsMaintenance", notes = "خلف الثلاجة" }))
+            .EnsureSuccessStatusCode();
+        (await engineer.PutAsJsonAsync(url, new { summary = "ملخص الفحص" })).EnsureSuccessStatusCode();
+        (await engineer.PostAsync($"{url}/issue", null)).EnsureSuccessStatusCode();
+
+        var (clientUser, ownerUser) = await _factory.QueryAsync(async db =>
+        {
+            var b = await db.Bookings.Include(x => x.Client).Include(x => x.Office).SingleAsync(x => x.Id == bookingId);
+            return (b.Client, await db.Users.SingleAsync(u => u.Id == b.Office.OwnerUserId));
+        });
+
+        foreach (var (user, path) in new[]
+        {
+            (clientUser, $"/api/client/bookings/{bookingId}/report"),
+            (ownerUser, $"/api/office/orders/{bookingId}/report")
+        })
+        {
+            var view = await _factory.CreateClientFor(user).GetFromJsonAsync<JsonElement>(path);
+            var items = Section(view, "الكهرباء").GetProperty("items").EnumerateArray().ToList();
+            Assert.Equal(6, items.Count);
+            Assert.Equal("لا يوجد تأريض", Item(view, "الكهرباء", "التأريض").GetProperty("notes").GetString());
+            Assert.Equal(1, Item(view, "الكهرباء", "التأريض").GetProperty("photos").GetArrayLength());
+            Assert.True(items[^1].GetProperty("isCustom").GetBoolean());
+            Assert.Equal(2, Section(view, "الكهرباء").GetProperty("photos").GetArrayLength());
+        }
+
+        var id = (await engineer.GetFromJsonAsync<JsonElement>(url)).GetProperty("id").GetGuid();
+        (await engineer.GetAsync($"/api/reports/{id}/pdf")).EnsureSuccessStatusCode();
+    }
+
+    [Fact]
     public async Task A_report_with_nothing_applicable_cannot_be_issued()
     {
         var (engineer, url, _) = await NewDraftAsync();

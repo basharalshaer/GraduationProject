@@ -34,12 +34,13 @@ public static class ReportViewQuery
                 x.Booking.Property,
                 Sections = x.Sections.Select(s => new
                 {
+                    s.Id,
                     s.SectionTypeId,
                     s.Rating,
                     s.Notes,
                     Photos = s.Photos
                         .OrderBy(p => p.SortOrder)
-                        .Select(p => new { p.Id, p.Caption, p.SortOrder })
+                        .Select(p => new { p.Id, p.Caption, p.SortOrder, p.ReportItemId })
                         .ToList()
                 }).ToList()
             })
@@ -51,6 +52,11 @@ public static class ReportViewQuery
         // All 5 sections in order, like the engineer's report (an unrated one has Rating = null)
         var types = await db.SectionTypes.AsNoTracking().OrderBy(t => t.SortOrder).ToListAsync();
         var byType = r.Sections.ToDictionary(s => s.SectionTypeId);
+        var itemTypes = await db.SectionItemTypes.AsNoTracking().OrderBy(i => i.SortOrder).ToListAsync();
+        var items = await db.ReportItems.AsNoTracking()
+            .Where(i => i.ReportSection.ReportId == r.Id)
+            .OrderBy(i => i.CreatedAt).ThenBy(i => i.Id)
+            .ToListAsync();
 
         return new ReportViewDto
         {
@@ -72,6 +78,15 @@ public static class ReportViewQuery
             Sections = types.Select(t =>
             {
                 byType.TryGetValue(t.Id, out var s);
+                // the section with its photos, as the item mapper reads it
+                var section = s is null ? null : new ReportSection
+                {
+                    Id = s.Id,
+                    Photos = s.Photos.Select(p => new ReportPhoto
+                    {
+                        Id = p.Id, Caption = p.Caption, SortOrder = p.SortOrder, ReportItemId = p.ReportItemId
+                    }).ToList()
+                };
                 return new ReportSectionDto
                 {
                     SectionTypeId = t.Id,
@@ -80,13 +95,9 @@ public static class ReportViewQuery
                     SortOrder = t.SortOrder,
                     Rating = s?.Rating?.ToString(),
                     Notes = s?.Notes,
-                    Photos = s is null ? new() : s.Photos.Select(p => new ReportPhotoDto
-                    {
-                        Id = p.Id,
-                        Url = $"/api/report-photos/{p.Id}",
-                        Caption = p.Caption,
-                        SortOrder = p.SortOrder
-                    }).ToList()
+                    Photos = section is null ? new() : ReportItemMapper.Photos(section.Photos),
+                    // only what the engineer saved (a report written before the checklist has no items)
+                    Items = ReportItemMapper.Items(t.Id, section, itemTypes, items, withUnsaved: false)
                 };
             }).ToList()
         };
