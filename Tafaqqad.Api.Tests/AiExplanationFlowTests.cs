@@ -192,6 +192,36 @@ public class AiExplanationFlowTests
     }
 
     [Fact]
+    public async Task A_cached_pdf_made_before_the_explanation_is_rebuilt_with_it()
+    {
+        _ai.Enabled = false;
+        var s = await ReadyToIssueAsync();
+        (await s.Engineer.PostAsync($"/api/engineer/inspections/{s.BookingId}/report/issue", null)).EnsureSuccessStatusCode();
+        var report = await ReportOf(_factory, s.BookingId);
+
+        var before = await (await s.ClientHttp.GetAsync($"/api/reports/{report.Id}/pdf")).Content.ReadAsByteArrayAsync();
+        var again = await (await s.ClientHttp.GetAsync($"/api/reports/{report.Id}/pdf")).Content.ReadAsByteArrayAsync();
+        Assert.Equal(before.Length, again.Length);   // no explanation yet: the cached file is served
+
+        // The explanation arrives later (as if made by the background job)
+        var explanation = await _ai.ExplainAsync(new ReportViewDto { Sections = (await _factory.QueryAsync(db => db.ReportSections.AsNoTracking()
+            .Where(x => x.ReportId == report.Id).Select(x => new { x.SectionTypeId, x.SectionType.NameAr, x.SectionType.SortOrder }).ToListAsync()))
+            .Select(x => new ReportSectionDto { SectionTypeId = x.SectionTypeId, NameAr = x.NameAr, SortOrder = x.SortOrder, Rating = "Ok" }).ToList() });
+        var json = JsonSerializer.Serialize(explanation);
+        await _factory.QueryAsync(async db =>
+        {
+            await db.InspectionReports.Where(x => x.Id == report.Id).ExecuteUpdateAsync(u => u
+                .SetProperty(x => x.AiStatus, AiExplanationStatus.Ready)
+                .SetProperty(x => x.AiExplanationJson, json)
+                .SetProperty(x => x.AiGeneratedAt, DateTime.UtcNow.AddSeconds(2)));
+            return 0;
+        });
+
+        var after = await (await s.ClientHttp.GetAsync($"/api/reports/{report.Id}/pdf")).Content.ReadAsByteArrayAsync();
+        Assert.True(after.Length > before.Length, $"The PDF was not rebuilt ({before.Length} -> {after.Length} bytes).");
+    }
+
+    [Fact]
     public async Task A_draft_report_cannot_ask_for_an_explanation()
     {
         _ai.Enabled = true;
