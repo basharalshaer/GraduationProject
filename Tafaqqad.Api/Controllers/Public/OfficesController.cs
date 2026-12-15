@@ -30,6 +30,7 @@ public class OfficesController : ControllerBase
     /// <param name="propertyType">Apartment, Villa, Commercial or Land. Only offices that price this type are returned.</param>
     /// <param name="maxPricePerM2">Maximum starting price per square metre (JOD).</param>
     /// <param name="minRating">Minimum average rating (0–5).</param>
+    /// <param name="minReviews">Minimum number of reviews (0 or empty = no limit). Used by the "top rated" section so an office with one review does not lead it.</param>
     /// <param name="search">Part of the office name.</param>
     /// <param name="sort">rating (default), price (cheapest per m2 first), price_desc (most expensive first), reviews (most reviewed),
     /// engineers (biggest team), capacity (highest daily capacity), name (A to Z) or newest.</param>
@@ -39,6 +40,7 @@ public class OfficesController : ControllerBase
     public async Task<IActionResult> List(
         [FromQuery] string? city, [FromQuery] string? propertyType, [FromQuery] decimal? maxPricePerM2,
         [FromQuery] decimal? minRating, [FromQuery] string? search, [FromQuery] string? sort,
+        [FromQuery] int? minReviews,
         [FromQuery] int page = 1, [FromQuery] int pageSize = 12)
     {
         page = Math.Max(1, page);
@@ -57,6 +59,8 @@ public class OfficesController : ControllerBase
         if (!string.IsNullOrWhiteSpace(city)) offices = offices.Where(o => o.City == city.Trim());
         if (!string.IsNullOrWhiteSpace(search)) offices = offices.Where(o => o.Name.Contains(search.Trim()));
         if (minRating is not null) offices = offices.Where(o => o.RatingAvg >= minRating);
+        if (minReviews is int minCount and > 0)   // B0: top-rated section needs a minimum number of reviews
+            offices = offices.Where(o => o.RatingCount >= minCount);
 
         var rows = offices.Select(o => new
         {
