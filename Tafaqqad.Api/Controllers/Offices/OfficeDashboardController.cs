@@ -70,6 +70,8 @@ public class OfficeDashboardController : OfficeApiController
             c.OpenDays,
             office.RatingAvg,
             office.RatingCount,
+            office.FeaturedUntil,
+            IsFeatured = office.FeaturedUntil > DateTime.UtcNow,
             Bookings = new { NewRequests = newRequests, InProgress = inProgress, CompletedThisMonth = completedThisMonth }
         });
     }

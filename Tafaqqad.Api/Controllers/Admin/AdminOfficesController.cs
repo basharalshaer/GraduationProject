@@ -46,6 +46,11 @@ public class AdminOfficesController : ControllerBase
     /// Longest featured period the admin can set in one go.
     private const int MaxFeatureDays = 366;
 
+    /// Audit text for a stored UTC time. EF returns DateTime values with Kind Unspecified, so mark them as UTC first;
+    /// then the same moment always gives the same "...Z" text.
+    private static string AsUtcText(DateTime value) =>
+        DateTime.SpecifyKind(value, DateTimeKind.Utc).ToString("O");
+
     // GET api/admin/offices?status=Active&search=&page=1&pageSize=20
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] string? status, [FromQuery] string? search,
@@ -350,8 +355,8 @@ public class AdminOfficesController : ControllerBase
             ActorUserId = AdminId,
             OfficeId = office.Id,
             Action = "OfficeFeatured",
-            OldValue = old?.ToString("O"),
-            NewValue = office.FeaturedUntil.Value.ToString("O"),
+            OldValue = old.HasValue ? AsUtcText(old.Value) : null,
+            NewValue = AsUtcText(office.FeaturedUntil.Value),
             CreatedAt = DateTime.UtcNow
         });
 
@@ -378,7 +383,7 @@ public class AdminOfficesController : ControllerBase
             ActorUserId = AdminId,
             OfficeId = office.Id,
             Action = "OfficeUnfeatured",
-            OldValue = old.Value.ToString("O"),
+            OldValue = AsUtcText(old.Value),
             NewValue = null,
             CreatedAt = DateTime.UtcNow
         });
