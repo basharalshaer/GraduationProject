@@ -24,6 +24,8 @@ public class OfficeStatusService
         if (priceCount == 0) missing.Add("PRICE");
         if (office.DailyCapacity <= 0) missing.Add("CAPACITY");
         if (openDays == 0) missing.Add("HOURS");
+        var hasSeal = !string.IsNullOrEmpty(office.SealUrl);
+        if (!hasSeal) missing.Add("SEAL");
 
         return new OfficeCompletenessDto
         {
@@ -32,7 +34,8 @@ public class OfficeStatusService
             DailyCapacity = office.DailyCapacity,
             OpenDays = openDays,
             IsComplete = missing.Count == 0,
-            Missing = missing
+            Missing = missing,
+            HasSeal = hasSeal
         };
     }
 

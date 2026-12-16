@@ -18,6 +18,9 @@ public class InspectionReport
     public ReportStatus Status { get; set; } = ReportStatus.Draft;
     public DateTime? IssuedAt { get; set; }
     public string? PdfUrl { get; set; }
+    // A copy of the office seal taken when the report is issued (used in S2),
+    // so changing or deleting the office seal later never changes an issued report.
+    public string? SealUrl { get; set; }
 
     // E1: the AI explanation of the engineer's findings (made in the background after the report is issued)
     public AiExplanationStatus AiStatus { get; set; } = AiExplanationStatus.None;

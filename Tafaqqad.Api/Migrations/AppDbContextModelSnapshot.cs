@@ -283,6 +283,10 @@ namespace Tafaqqad.Api.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("nvarchar(30)");
 
+                    b.Property<string>("SealUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(30)
@@ -348,6 +352,10 @@ namespace Tafaqqad.Api.Migrations
 
                     b.Property<int>("RatingCount")
                         .HasColumnType("int");
+
+                    b.Property<string>("SealUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
 
                     b.Property<string>("Status")
                         .IsRequired()
