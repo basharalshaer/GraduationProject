@@ -15,6 +15,8 @@ public class AdminOfficeListItemDto
     public int DailyCapacity { get; set; }
     public decimal RatingAvg { get; set; }
     public int RatingCount { get; set; }
+    public DateTime? FeaturedUntil { get; set; }
+    public bool IsFeatured { get; set; }
     public DateTime? ApprovedAt { get; set; }
 }
 
@@ -56,6 +58,8 @@ public class AdminOfficeDetailsDto
     public int DailyCapacity { get; set; }
     public decimal RatingAvg { get; set; }
     public int RatingCount { get; set; }
+    public DateTime? FeaturedUntil { get; set; }
+    public bool IsFeatured { get; set; }
     public OfficeCompletenessDto Completeness { get; set; } = new();
     public List<AdminOfficeEngineerDto> Engineers { get; set; } = new();
     public List<AdminAuditRowDto> RecentActivity { get; set; } = new();
@@ -65,6 +69,13 @@ public class SuspendOfficeRequest
 {
     [Required, StringLength(500, MinimumLength = 5)]
     public string Reason { get; set; } = string.Empty;
+}
+
+public class FeatureOfficeRequest
+{
+    // Last featured day, Jordan calendar, e.g. "2027-01-31"
+    [Required]
+    public DateOnly? Until { get; set; }
 }
 
 public class AdminAuditLogItemDto

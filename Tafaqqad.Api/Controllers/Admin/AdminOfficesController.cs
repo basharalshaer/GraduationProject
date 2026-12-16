@@ -43,6 +43,9 @@ public class AdminOfficesController : ControllerBase
         BookingStatus.PriceProposed, BookingStatus.PriceApproved
     };
 
+    /// Longest featured period the admin can set in one go.
+    private const int MaxFeatureDays = 366;
+
     // GET api/admin/offices?status=Active&search=&page=1&pageSize=20
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] string? status, [FromQuery] string? search,
@@ -81,6 +84,7 @@ public class AdminOfficesController : ControllerBase
                 o.DailyCapacity,
                 o.RatingAvg,
                 o.RatingCount,
+                o.FeaturedUntil,
                 OwnerEmail = _db.Users.Where(u => u.Id == o.OwnerUserId).Select(u => u.Email).FirstOrDefault(),
                 ActiveEngineers = _db.Engineers.Count(e => e.OfficeId == o.Id
                     && e.Status == EngineerStatus.Active && e.User.Status == UserStatus.Active),
@@ -116,6 +120,8 @@ public class AdminOfficesController : ControllerBase
                 DailyCapacity = r.DailyCapacity,
                 RatingAvg = r.RatingAvg,
                 RatingCount = r.RatingCount,
+                FeaturedUntil = r.FeaturedUntil,
+                IsFeatured = r.FeaturedUntil > DateTime.UtcNow,
                 ApprovedAt = r.ApprovedAt
             }).ToList()
         });
@@ -168,6 +174,8 @@ public class AdminOfficesController : ControllerBase
             DailyCapacity = office.DailyCapacity,
             RatingAvg = office.RatingAvg,
             RatingCount = office.RatingCount,
+            FeaturedUntil = office.FeaturedUntil,
+            IsFeatured = office.FeaturedUntil > DateTime.UtcNow,
             Completeness = await _status.GetCompletenessAsync(office),
             Engineers = engineers.Select(e => new AdminOfficeEngineerDto
             {
@@ -308,6 +316,75 @@ public class AdminOfficesController : ControllerBase
                 : $"مرحباً،\n\nتم رفع التعليق عن مكتب \"{office.Name}\". لن يظهر المكتب للعملاء حتى تكتمل بياناته (المهندسون، الأسعار، السعة اليومية وساعات العمل). يمكنكم إكمالها من لوحة المكتب.\n\nفريق تفقّد");
 
         return Ok(new { status = office.Status.ToString(), emailSent });
+    }
+
+    // POST api/admin/offices/{id}/feature   { "until": "2027-01-31" }
+    // The deal is made outside the platform; the admin enters the last featured day (Jordan calendar).
+    // Only an Active office can be featured. Calling it again changes the end date.
+    [HttpPost("{id:guid}/feature")]
+    public async Task<IActionResult> Feature(Guid id, FeatureOfficeRequest request)
+    {
+        var office = await _db.Offices.FirstOrDefaultAsync(o => o.Id == id);
+        if (office is null) return NotFound(new { message = "Office not found." });
+        if (office.Status != OfficeStatus.Active)
+            return Conflict(new { message = "Only an active office can be featured.", code = "OFFICE_NOT_ACTIVE" });
+
+        var until = request.Until!.Value;   // [Required] guarantees a value
+        var today = JordanClock.Today;
+        if (until < today)
+            return BadRequest(new { message = "The end date can't be in the past.", code = "INVALID_UNTIL" });
+        if (until > today.AddDays(MaxFeatureDays))
+            return BadRequest(new
+            {
+                message = $"The end date can't be more than {MaxFeatureDays} days from today.",
+                code = "INVALID_UNTIL"
+            });
+
+        var old = office.FeaturedUntil;
+        // Featured through the whole last day (Jordan time): the cut-off is the start of the next day
+        office.FeaturedUntil = JordanClock.StartOfDayUtc(until.AddDays(1));
+
+        _db.AuditLogs.Add(new AuditLog
+        {
+            Id = Guid.NewGuid(),
+            ActorUserId = AdminId,
+            OfficeId = office.Id,
+            Action = "OfficeFeatured",
+            OldValue = old?.ToString("O"),
+            NewValue = office.FeaturedUntil.Value.ToString("O"),
+            CreatedAt = DateTime.UtcNow
+        });
+
+        await _db.SaveChangesAsync();
+        return Ok(new { featuredUntil = office.FeaturedUntil, isFeatured = true });
+    }
+
+    // POST api/admin/offices/{id}/unfeature
+    [HttpPost("{id:guid}/unfeature")]
+    public async Task<IActionResult> Unfeature(Guid id)
+    {
+        var office = await _db.Offices.FirstOrDefaultAsync(o => o.Id == id);
+        if (office is null) return NotFound(new { message = "Office not found." });
+
+        var old = office.FeaturedUntil;
+        if (old is null || old <= DateTime.UtcNow)
+            return Conflict(new { message = "This office is not featured.", code = "NOT_FEATURED" });
+
+        office.FeaturedUntil = null;
+
+        _db.AuditLogs.Add(new AuditLog
+        {
+            Id = Guid.NewGuid(),
+            ActorUserId = AdminId,
+            OfficeId = office.Id,
+            Action = "OfficeUnfeatured",
+            OldValue = old.Value.ToString("O"),
+            NewValue = null,
+            CreatedAt = DateTime.UtcNow
+        });
+
+        await _db.SaveChangesAsync();
+        return Ok(new { featuredUntil = (DateTime?)null, isFeatured = false });
     }
 
     private async Task<bool> NotifyOwnerAsync(Office office, string subject, string body)
