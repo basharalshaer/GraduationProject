@@ -27,7 +27,7 @@ public class ReportPdfService : IReportPdfService
     {
         var info = await _db.InspectionReports.AsNoTracking()
             .Where(r => r.Id == reportId && r.Status == ReportStatus.Issued)
-            .Select(r => new { r.ReportNo, r.PdfUrl, r.AiStatus, r.AiGeneratedAt })
+            .Select(r => new { r.ReportNo, r.PdfUrl, r.AiStatus, r.AiGeneratedAt, r.SealUrl })
             .FirstOrDefaultAsync();
         if (info is null) return null;
 
@@ -59,7 +59,13 @@ public class ReportPdfService : IReportPdfService
                 photoPaths[p.Id] = full;
         }
 
-        var bytes = ReportPdfBuilder.Build(report, photoPaths);
+        // S2: the seal copied at issue time (reports issued before S2 have none)
+        string? sealPath = null;
+        if (info.SealUrl is not null && _files.ResolvePath(info.SealUrl) is { } sealFull
+            && FileSignature.DetectImage(sealFull) is not null)
+            sealPath = sealFull;
+
+        var bytes = ReportPdfBuilder.Build(report, photoPaths, sealPath);
         var relative = await _files.SaveBytesAsync(bytes, $"reports/{reportId}", $"{info.ReportNo}.pdf");
 
         // Remember where it is (a small update: only this column)

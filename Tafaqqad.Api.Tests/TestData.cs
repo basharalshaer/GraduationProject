@@ -14,6 +14,9 @@ namespace Tafaqqad.Api.Tests;
 /// Every value that must be unique (email, license) is random, so tests never collide.
 public static class TestData
 {
+    // S2: a real 1×1 PNG, so the seal passes the magic-byte check and the PDF can draw it
+    private static readonly byte[] TinySealPng = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==");
     public static async Task<User> AddUserAsync(this TafaqqadFactory factory, UserRole role, string fullName)
     {
         var user = new User
@@ -58,6 +61,11 @@ public static class TestData
 
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        // S2: every test office has a seal, like a real live office
+        var files = scope.ServiceProvider.GetRequiredService<IFileStorage>();
+        office.SealUrl = await files.SaveBytesAsync(TinySealPng, $"offices/{office.Id}/seal", "seal.png");
+
         db.Offices.Add(office);
         await db.SaveChangesAsync();
         return office;
