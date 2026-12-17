@@ -15,6 +15,8 @@ public class Office
     public string? Phone { get; set; }
     public string? Description { get; set; }
     public string? LogoUrl { get; set; }
+    // Path of the office's seal image under Uploads/ (private). Required before the office can go live.
+    public string? SealUrl { get; set; }
 
     public int DailyCapacity { get; set; }
     public OfficeStatus Status { get; set; } = OfficeStatus.Incomplete;

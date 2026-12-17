@@ -108,6 +108,7 @@ public class AppDbContext : DbContext
             e.Property(x => x.City).HasMaxLength(80);
             e.Property(x => x.Phone).HasMaxLength(30);
             e.Property(x => x.LogoUrl).HasMaxLength(500);
+            e.Property(x => x.SealUrl).HasMaxLength(500);
             e.Property(x => x.RatingAvg).HasPrecision(3, 2);
             e.HasOne(x => x.OwnerUser).WithOne().HasForeignKey<Office>(x => x.OwnerUserId);
             e.HasIndex(x => x.OwnerUserId).IsUnique();
@@ -182,6 +183,7 @@ public class AppDbContext : DbContext
             e.Property(x => x.ReportNo).HasMaxLength(30);
             e.HasIndex(x => x.ReportNo).IsUnique();
             e.Property(x => x.PdfUrl).HasMaxLength(500);
+            e.Property(x => x.SealUrl).HasMaxLength(500);
             e.Property(x => x.AiModel).HasMaxLength(100);
             e.HasOne(x => x.Booking).WithOne(x => x.Report).HasForeignKey<InspectionReport>(x => x.BookingId);
             e.HasIndex(x => x.BookingId).IsUnique();

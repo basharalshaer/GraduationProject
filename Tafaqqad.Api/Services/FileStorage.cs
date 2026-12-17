@@ -10,6 +10,8 @@ public interface IFileStorage
 
     // C1c: saves ready-made bytes (e.g. a generated PDF) as Uploads/{folder}/{fileName}
     Task<string> SaveBytesAsync(byte[] data, string folder, string fileName);
+    // S2: copies a stored file into Uploads/{folder} under a new name. Null if the source file is missing.
+    string? CopyFile(string relativePath, string folder);
 }
 
 public class LocalFileStorage : IFileStorage
@@ -48,6 +50,19 @@ public class LocalFileStorage : IFileStorage
         File.Move(tempPath, Path.Combine(dir, fileName), overwrite: true);
 
         return $"{folder}/{fileName}";
+    }
+    public string? CopyFile(string relativePath, string folder)
+    {
+        var source = ResolvePath(relativePath);   // only files that exist inside Uploads/
+        if (source is null) return null;
+
+        var ext = Path.GetExtension(source).ToLowerInvariant();
+        var name = $"{Guid.NewGuid():N}{ext}";
+        var dir = Path.Combine(_root, folder);
+        Directory.CreateDirectory(dir);
+
+        File.Copy(source, Path.Combine(dir, name));
+        return $"{folder}/{name}";
     }
 
     public void DeleteFolder(string folder)

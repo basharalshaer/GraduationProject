@@ -306,7 +306,7 @@ public class OfficeOrdersController : OfficeApiController
     /// <summary>Accepts a booking: assigns one of the office's engineers and sets the final price.</summary>
     /// <remarks>
     /// Moves the booking to PriceProposed; the client then approves or declines the price.
-    /// Error codes: NOT_AWAITING_DECISION, BOOKING_DATE_PASSED, PRICE_REASON_REQUIRED,
+    /// Error codes: OFFICE_NOT_ACTIVE, NOT_AWAITING_DECISION, BOOKING_DATE_PASSED, PRICE_REASON_REQUIRED,
     /// ENGINEER_NOT_FOUND, ENGINEER_INACTIVE, ENGINEER_BUSY, ENGINEER_BUSY_TRY_AGAIN.
     /// </remarks>
     /// <param name="id">The booking id.</param>
@@ -317,6 +317,12 @@ public class OfficeOrdersController : OfficeApiController
         if (office is null) return NotFound(new { message = "No office is linked to this account." });
         if (office.Status == OfficeStatus.Suspended)
             return StatusCode(StatusCodes.Status403Forbidden, new { message = "This office is suspended. Please contact support." });
+        if (office.Status != OfficeStatus.Active)
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                message = "Complete your office profile (seal, prices, engineers, hours) before accepting orders.",
+                code = "OFFICE_NOT_ACTIVE"
+            });
 
         var actorId = CurrentUserId!.Value;
 

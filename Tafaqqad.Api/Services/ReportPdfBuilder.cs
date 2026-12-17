@@ -19,7 +19,7 @@ public static class ReportPdfBuilder
     private static readonly object ReadyLock = new();
     private static bool _ready;
 
-    public static byte[] Build(ReportViewDto r, IReadOnlyDictionary<Guid, string> photoPaths)
+    public static byte[] Build(ReportViewDto r, IReadOnlyDictionary<Guid, string> photoPaths, string? sealPath = null)
     {
         EnsureReady();
 
@@ -45,7 +45,7 @@ public static class ReportPdfBuilder
                 {
                     col.Spacing(12);
 
-                    col.Item().Element(c => InfoBlock(c, r));
+                    col.Item().Element(c => InfoBlock(c, r, sealPath));
                     col.Item().Element(c => ScoreBlock(c, r));
 
                     if (!string.IsNullOrWhiteSpace(r.Summary))
@@ -82,18 +82,31 @@ public static class ReportPdfBuilder
 
     // ---------- blocks ----------
 
-    private static void InfoBlock(IContainer c, ReportViewDto r)
+    private static void InfoBlock(IContainer c, ReportViewDto r, string? sealPath)
     {
-        c.Border(1).BorderColor(LineColor).Padding(10).Column(col =>
+        c.Border(1).BorderColor(LineColor).Padding(10).Row(row =>
         {
-            col.Spacing(4);
-            Line(col, "المكتب", r.OfficeName);
-            Line(col, "المهندس", $"{r.EngineerName} ({r.EngineerSpecialty})");
-            Line(col, "تاريخ الفحص", r.InspectionDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-            if (r.IssuedAt is DateTime issued)
-                Line(col, "تاريخ إصدار التقرير", JordanDay(issued).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-            Line(col, "العقار", PropertyDetails(r.Property));
-            Line(col, "العنوان", r.Property.Address);
+            row.RelativeItem().Column(col =>
+            {
+                col.Spacing(4);
+                Line(col, "المكتب", r.OfficeName);
+                Line(col, "المهندس", $"{r.EngineerName} ({r.EngineerSpecialty})");
+                Line(col, "تاريخ الفحص", r.InspectionDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                if (r.IssuedAt is DateTime issued)
+                    Line(col, "تاريخ إصدار التقرير", JordanDay(issued).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                Line(col, "العقار", PropertyDetails(r.Property));
+                Line(col, "العنوان", r.Property.Address);
+            });
+
+            // S2: the office seal, beside the office and engineer names
+            if (sealPath is not null)
+            {
+                row.ConstantItem(100).PaddingRight(8).AlignMiddle().Column(s =>
+                {
+                    s.Item().Height(90).AlignCenter().Image(sealPath).FitArea();
+                    s.Item().AlignCenter().Text("ختم المكتب").FontSize(8).FontColor(Muted);
+                });
+            }
         });
     }
 

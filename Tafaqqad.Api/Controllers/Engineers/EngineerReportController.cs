@@ -405,7 +405,8 @@ public class EngineerReportController : EngineerApiController
     /// Complete = every section rated, a note on every section that isn't Ok, and a summary.
     /// With checklist items: every item rated, a note on every item that needs maintenance or is bad,
     /// at least one item that applies, and a summary.
-    /// Error codes: REPORT_NOT_STARTED, REPORT_ISSUED, NOT_IN_PROGRESS, REPORT_INCOMPLETE (with "missing").
+    /// Error codes: REPORT_NOT_STARTED, REPORT_ISSUED, NOT_IN_PROGRESS, REPORT_INCOMPLETE (with "missing"),
+    /// OFFICE_SEAL_MISSING.
     /// </remarks>
     [HttpPost("issue")]
     public async Task<IActionResult> Issue(Guid bookingId)
@@ -442,6 +443,21 @@ public class EngineerReportController : EngineerApiController
         if (missing.Count > 0)
             return Conflict(new { message = "The report is not complete yet.", code = "REPORT_INCOMPLETE", missing });
 
+        // 1b) S2: the office seal is printed on the report. Copy it now, so changing or deleting
+        //     the office seal later never changes this issued report.
+        var officeSeal = await Db.Offices.AsNoTracking()
+            .Where(o => o.Id == booking.OfficeId)
+            .Select(o => o.SealUrl)
+            .FirstOrDefaultAsync();
+        var sealCopy = officeSeal is null ? null : _files.CopyFile(officeSeal, $"reports/{report.Id}/seal");
+        if (sealCopy is null)
+            return Conflict(new
+            {
+                message = "The office has no seal. Ask the office to upload its seal, then issue the report.",
+                code = "OFFICE_SEAL_MISSING"
+            });
+        report.SealUrl = sealCopy;
+
         // 2) Lock the report with its final score
         var now = DateTime.UtcNow;
         report.OverallScore = ReportScoring.Calculate(report.Sections
@@ -472,7 +488,15 @@ public class EngineerReportController : EngineerApiController
         });
 
         // All of the above together, or none of it. RowVersion stops a double issue.
-        await Db.SaveChangesAsync();
+        try
+        {
+            await Db.SaveChangesAsync();
+        }
+        catch
+        {
+            _files.DeleteFile(sealCopy);   // the report wasn't issued: don't leave the copy behind
+            throw;
+        }
 
         // E1: the explanation is made in the background; issuing never waits for it
         if (report.AiStatus == AiExplanationStatus.Pending)
