@@ -98,7 +98,15 @@ public class AcceptOrderRequest
 
 public class RejectOrderRequest
 {
+    /// R1: DateUnavailable, ScheduleConflict, NoEngineerAvailable or Other
+    /// (the list with the Arabic texts: GET api/office/orders/rejection-reasons)
     [System.ComponentModel.DataAnnotations.Required]
-    [System.ComponentModel.DataAnnotations.StringLength(500, MinimumLength = 5)]
-    public string Reason { get; set; } = string.Empty;
+    public string? Code { get; set; }
+}
+
+public class RejectionReasonDto
+{
+    public string Code { get; set; } = string.Empty;
+    public string TextAr { get; set; } = string.Empty;
+    public bool AllowsRebook { get; set; }
 }

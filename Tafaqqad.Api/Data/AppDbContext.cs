@@ -46,6 +46,7 @@ public class AppDbContext : DbContext
         cb.Properties<AiExplanationStatus>().HaveConversion<string>().HaveMaxLength(30);
         cb.Properties<SectionRating>().HaveConversion<string>().HaveMaxLength(30);
         cb.Properties<ItemRating>().HaveConversion<string>().HaveMaxLength(30);
+        cb.Properties<RejectionReasonCode>().HaveConversion<string>().HaveMaxLength(30);
 
         cb.Properties<decimal>().HavePrecision(18, 2);   // money and areas
     }

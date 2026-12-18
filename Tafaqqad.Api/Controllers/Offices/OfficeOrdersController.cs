@@ -307,7 +307,7 @@ public class OfficeOrdersController : OfficeApiController
     /// <remarks>
     /// Moves the booking to PriceProposed; the client then approves or declines the price.
     /// Error codes: OFFICE_NOT_ACTIVE, NOT_AWAITING_DECISION, BOOKING_DATE_PASSED, PRICE_REASON_REQUIRED,
-    /// ENGINEER_NOT_FOUND, ENGINEER_INACTIVE, ENGINEER_BUSY, ENGINEER_BUSY_TRY_AGAIN.
+    /// ENGINEER_NOT_FOUND, ENGINEER_INACTIVE, ENGINEER_BUSY, ENGINEER_BUSY_TRY_AGAIN.office
     /// </remarks>
     /// <param name="id">The booking id.</param>
     [HttpPost("{id:guid}/accept")]
@@ -422,9 +422,18 @@ public class OfficeOrdersController : OfficeApiController
             message = "Accepted. The client will be asked to approve the price."
         });
     }
+    /// <summary>R1: the fixed reasons an office can pick when it rejects a booking.</summary>
+    [HttpGet("rejection-reasons")]
+    public IActionResult RejectionReasonList() =>
+        Ok(RejectionReasons.All.Select(r => new RejectionReasonDto
+        {
+            Code = r.Code.ToString(),
+            TextAr = r.TextAr,
+            AllowsRebook = r.AllowsRebook
+        }));
 
-    /// <summary>Rejects a booking with a reason the client will see. The day's place is freed.</summary>
-    /// <remarks>Error codes: NOT_AWAITING_DECISION.</remarks>
+    /// <summary>Rejects a booking with one of the fixed reasons; the client sees its Arabic text. The day's place is freed.</summary>
+    /// <remarks>Error codes: INVALID_REJECTION_CODE, NOT_AWAITING_DECISION.</remarks>
     /// <param name="id">The booking id.</param>
     [HttpPost("{id:guid}/reject")]
     public async Task<IActionResult> Reject(Guid id, RejectOrderRequest req)
@@ -433,6 +442,11 @@ public class OfficeOrdersController : OfficeApiController
         if (office is null) return NotFound(new { message = "No office is linked to this account." });
         if (office.Status == OfficeStatus.Suspended)
             return StatusCode(StatusCodes.Status403Forbidden, new { message = "This office is suspended. Please contact support." });
+
+        // R1: the office picks a reason; the client sees its fixed text
+        if (!Enum.TryParse<RejectionReasonCode>(req.Code, ignoreCase: true, out var code) || !Enum.IsDefined(code))
+            return BadRequest(new { message = "Choose one of the rejection reasons.", code = "INVALID_REJECTION_CODE" });
+        var reason = RejectionReasons.Find(code)!.TextAr;
 
         var actorId = CurrentUserId!.Value;
 
@@ -449,7 +463,7 @@ public class OfficeOrdersController : OfficeApiController
                 code = "NOT_AWAITING_DECISION"
             });
 
-        var reason = req.Reason.Trim();
+        booking.RejectionCode = code;
         booking.RejectionReason = reason;
         BookingWorkflow.Move(Db, booking, BookingStatus.Rejected, actorId, reason);
 

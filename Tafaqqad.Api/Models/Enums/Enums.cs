@@ -19,3 +19,5 @@ public enum AiExplanationStatus { None, Pending, Ready, Failed }   // E1: the AI
 public enum SectionRating { Ok, NeedsMaintenance, Bad, NotApplicable }
 public enum ItemRating { Ok, NeedsMaintenance, Bad, NotApplicable }   // NotApplicable = "غير موجود"
 public enum PropertyType { Apartment, Villa, Commercial, Land }
+// R1: why an office rejected a booking. The client sees a fixed Arabic text for each (RejectionReasons).
+public enum RejectionReasonCode { DateUnavailable, ScheduleConflict, NoEngineerAvailable, Other }
