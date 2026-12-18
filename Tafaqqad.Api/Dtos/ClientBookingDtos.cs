@@ -103,6 +103,8 @@ public class ClientBookingDetailsDto
     public decimal? FinalPrice { get; set; }
     public string? PriceReason { get; set; }
     public string? RejectionReason { get; set; }
+    public string? RejectionCode { get; set; }   // R1
+    public bool CanRebook { get; set; }          // R1: rejected for a date reason and the office still takes bookings: show "choose another date"
     public DateTime CreatedAt { get; set; }
 
     public ClientBookingOfficeDto Office { get; set; } = new();
