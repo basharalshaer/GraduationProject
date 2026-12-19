@@ -23,6 +23,7 @@ public class AdminOfficeListItemDto
 public class AdminOfficeListResponse : PagedResult<AdminOfficeListItemDto>
 {
     public Dictionary<string, int> StatusCounts { get; set; } = new();   // "Active": 2, "Incomplete": 1, "Suspended": 0
+    public int FeaturedCount { get; set; }                               // offices featured right now (ignores the filters)
 }
 
 public class AdminOfficeEngineerDto

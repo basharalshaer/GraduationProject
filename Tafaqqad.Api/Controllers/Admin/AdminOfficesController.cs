@@ -51,10 +51,11 @@ public class AdminOfficesController : ControllerBase
     private static string AsUtcText(DateTime value) =>
         DateTime.SpecifyKind(value, DateTimeKind.Utc).ToString("O");
 
-    // GET api/admin/offices?status=Active&search=&page=1&pageSize=20
+    // GET api/admin/offices?status=Active&search=&featured=true&page=1&pageSize=20
+    // featured=true: only the offices whose paid featured period is still running (any status)
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] string? status, [FromQuery] string? search,
-        [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
+        [FromQuery] bool featured = false, [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
     {
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
@@ -73,6 +74,10 @@ public class AdminOfficesController : ControllerBase
             var term = search.Trim();
             q = q.Where(o => o.Name.Contains(term) || o.LicenseNo.Contains(term) || o.City.Contains(term));
         }
+
+        var now = DateTime.UtcNow;
+        if (featured)
+            q = q.Where(o => o.FeaturedUntil > now);
 
         var total = await q.CountAsync();
 
@@ -105,11 +110,15 @@ public class AdminOfficesController : ControllerBase
             .Select(g => new { g.Key, Count = g.Count() })
             .ToListAsync();
 
+        // Offices featured right now, for the "featured" tab (also ignores the filters)
+        var featuredCount = await _db.Offices.AsNoTracking().CountAsync(o => o.FeaturedUntil > now);
+
         return Ok(new AdminOfficeListResponse
         {
             Total = total,
             Page = page,
             PageSize = pageSize,
+            FeaturedCount = featuredCount,
             StatusCounts = Enum.GetValues<OfficeStatus>()
                 .ToDictionary(s => s.ToString(), s => counts.FirstOrDefault(c => c.Key == s)?.Count ?? 0),
             Items = rows.Select(r => new AdminOfficeListItemDto
@@ -126,7 +135,7 @@ public class AdminOfficesController : ControllerBase
                 RatingAvg = r.RatingAvg,
                 RatingCount = r.RatingCount,
                 FeaturedUntil = r.FeaturedUntil,
-                IsFeatured = r.FeaturedUntil > DateTime.UtcNow,
+                IsFeatured = r.FeaturedUntil > now,
                 ApprovedAt = r.ApprovedAt
             }).ToList()
         });

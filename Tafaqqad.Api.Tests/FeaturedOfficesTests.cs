@@ -249,6 +249,70 @@ public class FeaturedOfficesTests
         Assert.Equal(expected, ids.Count);
     }
 
+    private async Task<JsonDocument> AdminListAsync(string query)
+    {
+        var admin = await AdminHttpAsync();
+        var response = await admin.GetAsync($"/api/admin/offices?{query}");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+    }
+
+    private static List<Guid> ItemIds(JsonDocument json) =>
+        json.RootElement.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetGuid()).ToList();
+
+    [Fact]
+    public async Task The_admin_featured_filter_returns_offices_whose_featured_period_is_running_in_any_status()
+    {
+        await ClearAllFeaturedAsync();
+        var active = await _factory.AddOfficeAsync();
+        var suspended = await _factory.AddOfficeAsync(OfficeStatus.Suspended);
+        var ended = await _factory.AddOfficeAsync();
+        await _factory.AddOfficeAsync();   // never featured
+        await SetFeaturedUntilAsync(active.Id, DateTime.UtcNow.AddDays(3));
+        await SetFeaturedUntilAsync(suspended.Id, DateTime.UtcNow.AddDays(3));
+        await SetFeaturedUntilAsync(ended.Id, DateTime.UtcNow.AddMinutes(-1));
+
+        using var json = await AdminListAsync("featured=true&pageSize=100");
+
+        Assert.Equal(2, json.RootElement.GetProperty("total").GetInt32());
+        Assert.Equal(new[] { active.Id, suspended.Id }.OrderBy(i => i), ItemIds(json).OrderBy(i => i));
+        Assert.All(json.RootElement.GetProperty("items").EnumerateArray(),
+            i => Assert.True(i.GetProperty("isFeatured").GetBoolean()));
+    }
+
+    [Fact]
+    public async Task The_admin_featured_filter_combines_with_the_status_filter()
+    {
+        await ClearAllFeaturedAsync();
+        var active = await _factory.AddOfficeAsync();
+        var suspended = await _factory.AddOfficeAsync(OfficeStatus.Suspended);
+        await SetFeaturedUntilAsync(active.Id, DateTime.UtcNow.AddDays(3));
+        await SetFeaturedUntilAsync(suspended.Id, DateTime.UtcNow.AddDays(3));
+
+        using var json = await AdminListAsync("featured=true&status=Suspended&pageSize=100");
+
+        var only = Assert.Single(ItemIds(json));
+        Assert.Equal(suspended.Id, only);
+    }
+
+    [Fact]
+    public async Task The_admin_featuredCount_counts_running_featured_offices_and_ignores_the_filters()
+    {
+        await ClearAllFeaturedAsync();
+        var first = await _factory.AddOfficeAsync();
+        var second = await _factory.AddOfficeAsync(OfficeStatus.Suspended);
+        var ended = await _factory.AddOfficeAsync();
+        await SetFeaturedUntilAsync(first.Id, DateTime.UtcNow.AddDays(3));
+        await SetFeaturedUntilAsync(second.Id, DateTime.UtcNow.AddDays(3));
+        await SetFeaturedUntilAsync(ended.Id, DateTime.UtcNow.AddMinutes(-1));
+
+        // a search that matches nothing: the list is empty but the count of the tab is not
+        using var json = await AdminListAsync("search=no-office-has-this-name-xyz");
+
+        Assert.Equal(0, json.RootElement.GetProperty("total").GetInt32());
+        Assert.Equal(2, json.RootElement.GetProperty("featuredCount").GetInt32());
+    }
+
     [Fact]
     public async Task The_office_dashboard_shows_the_featured_end_date()
     {
