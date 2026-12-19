@@ -31,7 +31,8 @@ public class OfficesController : ControllerBase
     /// <param name="maxPricePerM2">Maximum starting price per square metre (JOD).</param>
     /// <param name="minRating">Minimum average rating (0–5).</param>
     /// <param name="search">Part of the office name.</param>
-    /// <param name="sort">rating (default), price (cheapest per m2 first) or newest.</param>
+    /// <param name="sort">rating (default), price (cheapest per m2 first), price_desc (most expensive first), reviews (most reviewed),
+    /// engineers (biggest team), capacity (highest daily capacity), name (A to Z) or newest.</param>
     /// <param name="page">Page number, starting at 1.</param>
     /// <param name="pageSize">Items per page (1–50).</param>
     [HttpGet]
@@ -81,6 +82,11 @@ public class OfficesController : ControllerBase
         rows = (sort ?? "rating").ToLowerInvariant() switch
         {
             "price" => rows.OrderBy(r => r.StartingPricePerM2 == null).ThenBy(r => r.StartingPricePerM2).ThenByDescending(r => r.RatingAvg),
+            "price_desc" => rows.OrderBy(r => r.StartingPricePerM2 == null).ThenByDescending(r => r.StartingPricePerM2).ThenByDescending(r => r.RatingAvg),
+            "reviews" => rows.OrderByDescending(r => r.RatingCount).ThenByDescending(r => r.RatingAvg).ThenBy(r => r.Name),
+            "engineers" => rows.OrderByDescending(r => r.EngineerCount).ThenByDescending(r => r.RatingAvg).ThenBy(r => r.Name),
+            "capacity" => rows.OrderByDescending(r => r.DailyCapacity).ThenByDescending(r => r.RatingAvg).ThenBy(r => r.Name),
+            "name" => rows.OrderBy(r => r.Name),
             "newest" => rows.OrderByDescending(r => r.ApprovedAt),
             _ => rows.OrderByDescending(r => r.RatingAvg).ThenByDescending(r => r.RatingCount).ThenBy(r => r.Name)
         };
