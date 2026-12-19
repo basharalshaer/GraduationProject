@@ -27,6 +27,7 @@ public class AppDbContext : DbContext
     public DbSet<SectionItemType> SectionItemTypes => Set<SectionItemType>();
     public DbSet<ReportItem> ReportItems => Set<ReportItem>();
     public DbSet<Review> Reviews => Set<Review>();
+    public DbSet<Favorite> Favorites => Set<Favorite>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder cb)
@@ -65,6 +66,17 @@ public class AppDbContext : DbContext
             e.HasIndex(x => x.Email).IsUnique();
             e.Property(x => x.FullName).HasMaxLength(150);
             e.Property(x => x.Phone).HasMaxLength(30);
+            e.Property(x => x.Nickname).HasMaxLength(50);
+            e.Property(x => x.Bio).HasMaxLength(500);
+            e.Property(x => x.AvatarUrl).HasMaxLength(300);
+        });
+
+        // ---- Favourite offices (one row per client + office) ----
+        b.Entity<Favorite>(e =>
+        {
+            e.HasKey(x => new { x.UserId, x.OfficeId });
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId);
+            e.HasOne(x => x.Office).WithMany().HasForeignKey(x => x.OfficeId);
         });
 
         b.Entity<AuthToken>(e =>

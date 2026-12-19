@@ -238,6 +238,24 @@ namespace Tafaqqad.Api.Migrations
                     b.ToTable("Engineers");
                 });
 
+            modelBuilder.Entity("Tafaqqad.Api.Models.Entities.Favorite", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("OfficeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("UserId", "OfficeId");
+
+                    b.HasIndex("OfficeId");
+
+                    b.ToTable("Favorites");
+                });
+
             modelBuilder.Entity("Tafaqqad.Api.Models.Entities.InspectionReport", b =>
                 {
                     b.Property<Guid>("Id")
@@ -836,6 +854,14 @@ namespace Tafaqqad.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("AvatarUrl")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("Bio")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
@@ -851,6 +877,10 @@ namespace Tafaqqad.Api.Migrations
                         .IsRequired()
                         .HasMaxLength(150)
                         .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("Nickname")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
 
                     b.Property<string>("PasswordHash")
                         .HasColumnType("nvarchar(max)");
@@ -970,6 +1000,25 @@ namespace Tafaqqad.Api.Migrations
                     b.HasOne("Tafaqqad.Api.Models.Entities.User", "User")
                         .WithOne()
                         .HasForeignKey("Tafaqqad.Api.Models.Entities.Engineer", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Office");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Tafaqqad.Api.Models.Entities.Favorite", b =>
+                {
+                    b.HasOne("Tafaqqad.Api.Models.Entities.Office", "Office")
+                        .WithMany()
+                        .HasForeignKey("OfficeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Tafaqqad.Api.Models.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
