@@ -45,7 +45,9 @@ public class AuthController : ControllerBase
             Id = user.Id,
             FullName = user.FullName,
             Email = user.Email,
-            Role = user.Role.ToString()
+            Role = user.Role.ToString(),
+            Nickname = user.Nickname,
+            HasAvatar = user.AvatarUrl != null
         }
     };
 
@@ -191,7 +193,9 @@ public class AuthController : ControllerBase
             Id = user.Id,
             FullName = user.FullName,
             Email = user.Email,
-            Role = user.Role.ToString()
+            Role = user.Role.ToString(),
+            Nickname = user.Nickname,
+            HasAvatar = user.AvatarUrl != null
         });
     }
 

@@ -10,6 +10,9 @@ public class User
     public string? PasswordHash { get; set; }   // null until the user sets a password
     public string FullName { get; set; } = string.Empty;
     public string? Phone { get; set; }
+    public string? Nickname { get; set; }    // the short name shown in the navbar (optional)
+    public string? Bio { get; set; }         // "about me", up to 500 characters (optional)
+    public string? AvatarUrl { get; set; }   // path of the profile photo under Uploads/ (private)
     public DateTime? EmailVerifiedAt { get; set; }
     public UserStatus Status { get; set; } = UserStatus.Active;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

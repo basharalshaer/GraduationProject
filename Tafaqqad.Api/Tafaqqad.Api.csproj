@@ -26,5 +26,15 @@
 	<ItemGroup>
 		<None Include="Assets\Fonts\*.ttf" CopyToOutputDirectory="PreserveNewest" />
 	</ItemGroup>
+
+	<!-- Uploaded files (seals, avatars, photos, PDFs) live in Uploads/ next to the code. Keep them out of the project so Visual Studio's
+	     file watcher / Hot Reload does not restart the API every time someone uploads a file. -->
+	<ItemGroup>
+		<Compile Remove="Uploads\**" />
+		<Content Remove="Uploads\**" />
+		<EmbeddedResource Remove="Uploads\**" />
+		<None Remove="Uploads\**" />
+		<Watch Remove="Uploads\**" />
+	</ItemGroup>
 	
 </Project>
