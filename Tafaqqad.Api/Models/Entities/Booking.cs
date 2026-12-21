@@ -26,6 +26,7 @@ public class Booking
     public decimal? FinalPrice { get; set; }
     public string? PriceReason { get; set; }
     public string? RejectionReason { get; set; }
+    public RejectionReasonCode? RejectionCode { get; set; }   // R1: the reason the office picked
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

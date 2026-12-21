@@ -367,6 +367,7 @@ public class ClientBookingsController : ClientApiController
                 x.FinalPrice,
                 x.PriceReason,
                 x.RejectionReason,
+                x.RejectionCode,
                 x.CreatedAt,
                 Office = new
                 {
@@ -374,6 +375,7 @@ public class ClientBookingsController : ClientApiController
                     x.Office.Name,
                     x.Office.City,
                     x.Office.Phone,
+                    IsActive = x.Office.Status == OfficeStatus.Active,
                     HasLogo = x.Office.LogoUrl != null && x.Office.LogoUrl != ""
                 },
                 x.Property,
@@ -417,6 +419,10 @@ public class ClientBookingsController : ClientApiController
             FinalPrice = b.FinalPrice,
             PriceReason = b.PriceReason,
             RejectionReason = b.RejectionReason,
+            RejectionCode = b.RejectionCode?.ToString(),
+            CanRebook = b.Status == BookingStatus.Rejected
+                && RejectionReasons.Find(b.RejectionCode)?.AllowsRebook == true
+                && b.Office.IsActive,
             CreatedAt = b.CreatedAt,
             Office = new ClientBookingOfficeDto
             {
