@@ -105,6 +105,9 @@ public class ClientBookingDetailsDto
     public string? RejectionReason { get; set; }
     public string? RejectionCode { get; set; }   // R1
     public bool CanRebook { get; set; }          // R1: rejected for a date reason and the office still takes bookings: show "choose another date"
+    public RefundPreviewDto? RefundPreview { get; set; }   // PC1: what comes back if the client cancels now (paid bookings only)
+    public string? CancelledBy { get; set; }               // PC1: "Client" or "Office"
+    public string? CancellationReason { get; set; }
     public DateTime CreatedAt { get; set; }
 
     public ClientBookingOfficeDto Office { get; set; } = new();
@@ -127,4 +130,9 @@ public class PayBookingRequest
     /// card (default) or cliq. "test-decline" simulates a declined payment with the fake gateway.
     [System.ComponentModel.DataAnnotations.StringLength(30)]
     public string? Method { get; set; }
+}
+public class RefundPreviewDto
+{
+    public int Percent { get; set; }
+    public decimal Amount { get; set; }
 }

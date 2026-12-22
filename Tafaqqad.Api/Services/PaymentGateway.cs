@@ -9,6 +9,9 @@ public interface IPaymentGateway
     /// Charges the amount. The same idempotencyKey must never charge twice.
     Task<PaymentGatewayResult> ChargeAsync(Guid idempotencyKey, decimal amount, string method,
         CancellationToken ct = default);
+    /// PC1: gives back part or all of a charge. The same idempotencyKey must never refund twice.
+    Task<PaymentGatewayResult> RefundAsync(Guid idempotencyKey, string? chargeReference, decimal amount,
+        CancellationToken ct = default);
 }
 
 /// Development gateway: no real money moves. method "test-decline" simulates a declined payment.
@@ -19,6 +22,7 @@ public class FakePaymentGateway : IPaymentGateway
 
     public Task<PaymentGatewayResult> ChargeAsync(Guid idempotencyKey, decimal amount, string method,
         CancellationToken ct = default)
+
     {
         if (method == "test-decline")
         {
@@ -30,6 +34,18 @@ public class FakePaymentGateway : IPaymentGateway
         var reference = $"FAKE-{idempotencyKey:N}";
         _log.LogInformation("FAKE PAYMENT ok | key {Key} | {Amount} JOD | {Method} | ref {Ref}",
             idempotencyKey, amount, method, reference);
+        return Task.FromResult(new PaymentGatewayResult(true, reference, null));
+    }
+    public Task<PaymentGatewayResult> RefundAsync(Guid idempotencyKey, string? chargeReference, decimal amount,
+    CancellationToken ct = default)
+    {
+        if (chargeReference is null)
+            return Task.FromResult(new PaymentGatewayResult(false, null, "Unknown charge."));
+
+        // Same key -> same reference, so a retry never refunds twice
+        var reference = $"FAKE-REFUND-{idempotencyKey:N}";
+        _log.LogInformation("FAKE REFUND ok | key {Key} | {Amount} JOD | charge {Charge} | ref {Ref}",
+            idempotencyKey, amount, chargeReference, reference);
         return Task.FromResult(new PaymentGatewayResult(true, reference, null));
     }
 }

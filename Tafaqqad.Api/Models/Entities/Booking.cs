@@ -27,6 +27,10 @@ public class Booking
     public string? PriceReason { get; set; }
     public string? RejectionReason { get; set; }
     public RejectionReasonCode? RejectionCode { get; set; }   // R1: the reason the office picked
+                                                              // PC1: who cancelled the booking (Client or Office) and why
+    public UserRole? CancelledByRole { get; set; }
+    [MaxLength(500)]
+    public string? CancellationReason { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

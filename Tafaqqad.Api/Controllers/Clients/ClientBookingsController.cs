@@ -24,7 +24,9 @@ public class ClientBookingsController : ClientApiController
         BookingStatus.Requested, BookingStatus.Accepted,
         BookingStatus.PriceProposed, BookingStatus.PriceApproved
     };
-
+    // PC1: the client may cancel until the inspection starts; a paid booking is refunded
+    private static readonly BookingStatus[] ClientCancellable =
+        OpenStatuses.Append(BookingStatus.Paid).ToArray();
     /// The tabs of the "My bookings" page, in display order. Each status belongs to exactly one tab.
     private static readonly (string Key, BookingStatus[] Statuses)[] Tabs =
     {
@@ -368,6 +370,8 @@ public class ClientBookingsController : ClientApiController
                 x.PriceReason,
                 x.RejectionReason,
                 x.RejectionCode,
+                x.CancelledByRole,
+                x.CancellationReason,
                 x.CreatedAt,
                 Office = new
                 {
@@ -385,7 +389,7 @@ public class ClientBookingsController : ClientApiController
                     x.Engineer.Specialty,
                     x.Engineer.YearsExperience
                 },
-                Payment = x.Payment == null ? null : new { x.Payment.Status, x.Payment.Amount, x.Payment.PaidAt },
+                Payment = x.Payment == null ? null : new { x.Payment.Status, x.Payment.Amount, x.Payment.PaidAt, x.Payment.RefundAmount, x.Payment.RefundedAt },
                 Report = x.Report != null && x.Report.Status == ReportStatus.Issued
                     ? new { x.Report.ReportNo, x.Report.OverallScore, x.Report.IssuedAt }
                     : null,
@@ -410,7 +414,7 @@ public class ClientBookingsController : ClientApiController
             Status = b.Status.ToString(),
             Tab = expired ? "closed" : TabOf(b.Status),
             IsExpired = expired,
-            CanCancel = OpenStatuses.Contains(b.Status) && !expired,
+            CanCancel = ClientCancellable.Contains(b.Status) && !expired,
             CanApprovePrice = b.Status == BookingStatus.PriceProposed && !expired,
             CanPay = b.Status == BookingStatus.PriceApproved && !expired,
             CanReview = b.Status == BookingStatus.Completed && b.Review is null,   // C2c
@@ -423,6 +427,16 @@ public class ClientBookingsController : ClientApiController
             CanRebook = b.Status == BookingStatus.Rejected
                 && RejectionReasons.Find(b.RejectionCode)?.AllowsRebook == true
                 && b.Office.IsActive,
+            RefundPreview = b.Status == BookingStatus.Paid && b.Payment is { Status: PaymentStatus.Paid }
+                ? new RefundPreviewDto
+                {
+                    Percent = RefundPolicy.ClientCancelPercent(b.ScheduledDate, JordanClock.Today),
+                    Amount = RefundPolicy.Amount(b.Payment.Amount,
+                        RefundPolicy.ClientCancelPercent(b.ScheduledDate, JordanClock.Today))
+                }
+                : null,
+            CancelledBy = b.CancelledByRole?.ToString(),
+            CancellationReason = b.CancellationReason,
             CreatedAt = b.CreatedAt,
             Office = new ClientBookingOfficeDto
             {
@@ -457,7 +471,10 @@ public class ClientBookingsController : ClientApiController
             {
                 Status = b.Payment.Status.ToString(),
                 Amount = b.Payment.Amount,
-                PaidAt = b.Payment.PaidAt
+                PaidAt = b.Payment.PaidAt,
+                RefundAmount = b.Payment.RefundAmount,
+                RefundedAt = b.Payment.RefundedAt
+
             },
             Report = b.Report is null ? null : new BookingReportSummaryDto
             {
@@ -485,8 +502,13 @@ public class ClientBookingsController : ClientApiController
         });
     }
 
-    /// <summary>Cancels one of the client's own bookings. Allowed only before payment.</summary>
-    /// <remarks>Error codes: CANNOT_CANCEL. A 409 without a code means someone changed the booking at the same moment.</remarks>
+    /// <summary>Cancels one of the client's own bookings, before or after payment.</summary>
+    /// <remarks>
+    /// A paid booking is refunded: 100% up to two days before the inspection day, 50% on the day before or the day
+    /// itself, 100% if the day passed and the inspection never started. Not allowed once the inspection has started.
+    /// Error codes: CANNOT_CANCEL, CANCEL_IN_PROGRESS, REFUND_FAILED.
+    /// A 409 without a code means someone changed the booking at the same moment.
+    /// </remarks>
     /// <param name="id">The booking id.</param>
     /// <param name="req">Optional reason (up to 500 characters). Send {} if there's no reason.</param>
     [HttpPost("{id:guid}/cancel")]
@@ -495,48 +517,77 @@ public class ClientBookingsController : ClientApiController
         var clientId = CurrentUserId;
         if (clientId is null) return Unauthorized();
 
-        var booking = await Db.Bookings
-            .Include(b => b.Office).ThenInclude(o => o.OwnerUser)
-            .FirstOrDefaultAsync(b => b.Id == id && b.ClientId == clientId);
-        if (booking is null) return NotFound(new { message = "Booking not found." });
-
-        // The client may cancel only before paying (refund rules are not decided yet)
-        if (!OpenStatuses.Contains(booking.Status))
-            return Conflict(new
-            {
-                message = $"This booking can't be cancelled now (it is {booking.Status}).",
-                code = "CANNOT_CANCEL"
-            });
-
         var reason = string.IsNullOrWhiteSpace(req?.Reason) ? null : req!.Reason!.Trim();
-        BookingWorkflow.Move(Db, booking, BookingStatus.Cancelled, clientId.Value, reason);
+        Booking booking;
+        RefundPreviewDto? refund = null;
 
-        // RowVersion: if the office changed this booking since we loaded it, this throws
-        // DbUpdateConcurrencyException and the global handler returns 409
-        await Db.SaveChangesAsync();
+        await using (var tx = await Db.Database.BeginTransactionAsync())
+        {
+            // The same lock as Pay: a cancel and a payment of one booking never run at the same time
+            if (!await SqlLocks.TryAcquireAsync(Db, $"booking-pay:{id}"))
+                return Conflict(new { message = "This booking is being updated. Try again in a moment.", code = "CANCEL_IN_PROGRESS" });
 
-        var emailSent = false;
-        try
-        {
-            await _email.SendAsync(booking.Office.OwnerUser.Email, "إلغاء طلب فحص - تفقّد",
-                $"مرحباً {booking.Office.OwnerUser.FullName}،{Environment.NewLine}" +
-                $"قام العميل بإلغاء طلب الفحص بتاريخ {booking.ScheduledDate:yyyy-MM-dd}." +
-                (reason is null ? "" : $"{Environment.NewLine}السبب: {reason}"));
-            emailSent = true;
+            // Read AFTER taking the lock
+            var found = await Db.Bookings
+                .Include(b => b.Payment)
+                .Include(b => b.Office).ThenInclude(o => o.OwnerUser)
+                .Include(b => b.Engineer).ThenInclude(e => e!.User)
+                .FirstOrDefaultAsync(b => b.Id == id && b.ClientId == clientId);
+            if (found is null) return NotFound(new { message = "Booking not found." });
+            booking = found;
+
+            if (!ClientCancellable.Contains(booking.Status))
+                return Conflict(new
+                {
+                    message = $"This booking can't be cancelled now (it is {booking.Status}).",
+                    code = "CANNOT_CANCEL"
+                });
+
+            // A paid booking: give the money back first; if the refund fails, nothing is cancelled
+            if (booking.Status == BookingStatus.Paid && booking.Payment is { Status: PaymentStatus.Paid } payment)
+            {
+                var percent = RefundPolicy.ClientCancelPercent(booking.ScheduledDate, JordanClock.Today);
+                if (!await RefundPolicy.TryRefundAsync(_payments, payment, percent))
+                    return StatusCode(StatusCodes.Status502BadGateway, new
+                    {
+                        message = "The refund could not be made. Please try again.",
+                        code = "REFUND_FAILED"
+                    });
+                refund = new RefundPreviewDto { Percent = percent, Amount = payment.RefundAmount!.Value };
+            }
+
+            booking.CancelledByRole = UserRole.Client;
+            booking.CancellationReason = reason;
+            var note = refund is null ? reason : $"{reason ?? "Cancelled"} (refund {refund.Amount:0.##} JOD, {refund.Percent}%)";
+            BookingWorkflow.Move(Db, booking, BookingStatus.Cancelled, clientId.Value, note);
+
+            // RowVersion: if the office changed this booking since we read it, this throws and the handler returns 409
+            await Db.SaveChangesAsync();
+            await tx.CommitAsync();
         }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Could not email office {OfficeId} about cancelled booking {BookingId}", booking.OfficeId, booking.Id);
-        }
+
+        var emailSent = await TrySendAsync(booking.Office.OwnerUser.Email, "إلغاء طلب فحص - تفقّد",
+            $"مرحباً {booking.Office.OwnerUser.FullName}،{Environment.NewLine}" +
+            $"قام العميل بإلغاء طلب الفحص بتاريخ {booking.ScheduledDate:yyyy-MM-dd}." +
+            (reason is null ? "" : $"{Environment.NewLine}السبب: {reason}") +
+            (refund is null ? "" : $"{Environment.NewLine}تم استرجاع {refund.Amount:0.##} دينار للعميل ({refund.Percent}%)."));
+
+        // The engineer's day is free again
+        if (booking.Engineer is not null)
+            await TrySendAsync(booking.Engineer.User.Email, "إلغاء فحص - تفقّد",
+                $"مرحباً {booking.Engineer.User.FullName}،{Environment.NewLine}" +
+                $"تم إلغاء الفحص بتاريخ {booking.ScheduledDate:yyyy-MM-dd}.");
 
         return Ok(new
         {
             id = booking.Id,
             status = booking.Status.ToString(),
+            refund,
             emailSent,
-            message = "The booking was cancelled."
+            message = refund is null ? "The booking was cancelled." : "The booking was cancelled and refunded."
         });
     }
+
     /// <summary>The client accepts the final price set by the office. The next step is payment.</summary>
     /// <remarks>
     /// To decline the price, cancel the booking with a reason (POST {id}/cancel).
