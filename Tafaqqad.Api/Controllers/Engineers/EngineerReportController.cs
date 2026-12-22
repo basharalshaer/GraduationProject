@@ -165,7 +165,7 @@ public class EngineerReportController : EngineerApiController
     }
     /// <summary>Saves one checklist item or extra problem (rating + notes). Returns the whole report.</summary>
     /// <remarks>
-    /// The section's rating follows its items: the worst one wins, and «لا ينطبق» only when every item is.
+    /// The section's rating follows its items: the worst one wins, and «غير موجود» only when every item is.
     /// Error codes: REPORT_NOT_STARTED, REPORT_ISSUED, NOT_IN_PROGRESS, UNKNOWN_SECTION, UNKNOWN_ITEM,
     /// INVALID_RATING, NAME_REQUIRED, DUPLICATE_ITEM, TOO_MANY_ITEMS.
     /// </remarks>
@@ -564,7 +564,7 @@ public class EngineerReportController : EngineerApiController
         return (report, null);
     }
 
-    /// A section's rating from its items. The worst one wins; «لا ينطبق» needs every item (the whole
+    /// A section's rating from its items. The worst one wins; «غير موجود» needs every item (the whole
     /// checklist and the extra problems) to be so; otherwise the section isn't rated yet.
     private static SectionRating? DeriveRating(IEnumerable<SectionItemType> itemTypes, List<ReportItem> items)
     {
@@ -728,7 +728,7 @@ public class EngineerReportController : EngineerApiController
     /// The checklist rule:
     /// - an item that isn't rated              -> "ITEM:section/item"
     /// - a problem item without a note         -> "ITEM_NOTES:section/item"
-    /// - every item of every section is «لا ينطبق» -> "NOTHING_APPLICABLE"
+    /// - every item of every section is «غير موجود» -> "NOTHING_APPLICABLE"
     /// - no summary                            -> "SUMMARY"
     private static List<string> FindMissingItems(List<SectionType> types, List<SectionItemType> itemTypes,
         InspectionReport report, List<ReportItem> items)

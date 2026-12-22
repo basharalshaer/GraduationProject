@@ -245,7 +245,7 @@ public static class ReportPdfBuilder
         "Ok" => ("سليم", Color.FromHex("#10b981")),
         "NeedsMaintenance" => ("يحتاج صيانة", Color.FromHex("#f59e0b")),
         "Bad" => ("حالة سيئة", Color.FromHex("#ef4444")),
-        "NotApplicable" => ("لا ينطبق", Colors.Grey.Medium),
+        "NotApplicable" => ("غير موجود", Colors.Grey.Medium),
         _ => ("غير مقيّم", Colors.Grey.Medium)
     };
 

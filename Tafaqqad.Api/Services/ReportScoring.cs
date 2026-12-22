@@ -17,7 +17,7 @@ public static class ReportScoring
     /// Returns null when there is nothing to score.
     public static int? Calculate(IEnumerable<(decimal Weight, SectionRating? Rating)> sections)
     {
-        // Unrated and «لا ينطبق» sections are left out: the other weights share the score
+        // Unrated and «غير موجود» sections are left out: the other weights share the score
         var list = sections
             .Where(x => x.Rating is not null && x.Rating != SectionRating.NotApplicable)
             .Select(x => (x.Weight, Rating: x.Rating!.Value))
