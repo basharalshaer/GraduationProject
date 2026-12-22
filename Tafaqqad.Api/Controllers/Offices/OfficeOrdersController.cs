@@ -25,6 +25,11 @@ public class OfficeOrdersController : OfficeApiController
 
     /// The office still has to accept (with engineer + price) or reject these.
     private static readonly BookingStatus[] DecisionStatuses = { BookingStatus.Requested, BookingStatus.Accepted };
+    // PC2: the office may cancel after accepting, until the inspection starts (a paid booking is refunded in full)
+    private static readonly BookingStatus[] OfficeCancellable =
+    {
+        BookingStatus.Accepted, BookingStatus.PriceProposed, BookingStatus.PriceApproved, BookingStatus.Paid
+    };
 
     private static string TabOf(BookingStatus status) =>
         Tabs.First(t => t.Statuses.Contains(status)).Key;
@@ -59,12 +64,14 @@ public class OfficeOrdersController : OfficeApiController
     }
 
     private readonly IAppEmailSender _email;
+    private readonly IPaymentGateway _payments;   // PC2: refunds when the office cancels a paid booking
     private readonly ILogger<OfficeOrdersController> _logger;
 
-    public OfficeOrdersController(AppDbContext db, IAppEmailSender email,
+    public OfficeOrdersController(AppDbContext db, IAppEmailSender email, IPaymentGateway payments,
         ILogger<OfficeOrdersController> logger) : base(db)
     {
         _email = email;
+        _payments = payments;
         _logger = logger;
     }
 
@@ -189,6 +196,8 @@ public class OfficeOrdersController : OfficeApiController
                 x.FinalPrice,
                 x.PriceReason,
                 x.RejectionReason,
+                x.CancelledByRole,
+                x.CancellationReason,
                 Client = new { x.Client.FullName, x.Client.Phone },
                 x.Property,
                 Engineer = x.Engineer == null ? null : new
@@ -198,7 +207,7 @@ public class OfficeOrdersController : OfficeApiController
                     x.Engineer.Specialty,
                     x.Engineer.YearsExperience
                 },
-                Payment = x.Payment == null ? null : new { x.Payment.Status, x.Payment.Amount, x.Payment.PaidAt },
+                Payment = x.Payment == null ? null : new { x.Payment.Status, x.Payment.Amount, x.Payment.PaidAt, x.Payment.RefundAmount, x.Payment.RefundedAt },
                 Report = x.Report == null ? null : new
                 {
                     x.Report.ReportNo,
@@ -225,12 +234,15 @@ public class OfficeOrdersController : OfficeApiController
             Tab = expired ? "closed" : TabOf(b.Status),
             IsExpired = expired,
             NeedsDecision = DecisionStatuses.Contains(b.Status) && !expired,
+            CanCancel = OfficeCancellable.Contains(b.Status) && !expired,
             ScheduledDate = b.ScheduledDate,
             CreatedAt = b.CreatedAt,
             InitialPrice = b.InitialPrice,
             FinalPrice = b.FinalPrice,
             PriceReason = b.PriceReason,
             RejectionReason = b.RejectionReason,
+            CancelledBy = b.CancelledByRole?.ToString(),
+            CancellationReason = b.CancellationReason,
             Client = new OfficeOrderClientDto { FullName = b.Client.FullName, Phone = b.Client.Phone },
             Property = BookingPropertyDto.From(b.Property),
             Engineer = b.Engineer is null ? null : new OfficeOrderEngineerDto
@@ -244,7 +256,9 @@ public class OfficeOrdersController : OfficeApiController
             {
                 Status = b.Payment.Status.ToString(),
                 Amount = b.Payment.Amount,
-                PaidAt = b.Payment.PaidAt
+                PaidAt = b.Payment.PaidAt,
+                RefundAmount = b.Payment.RefundAmount,
+                RefundedAt = b.Payment.RefundedAt
             },
             Report = b.Report is null ? null : new OfficeOrderReportDto
             {
@@ -262,6 +276,7 @@ public class OfficeOrdersController : OfficeApiController
                 Note = h.Note
             }).ToList()
         });
+
     }
 
     /// <summary>The office's active engineers, marked available or busy on this booking's day.</summary>
@@ -501,6 +516,124 @@ public class OfficeOrdersController : OfficeApiController
             status = booking.Status.ToString(),
             emailSent,
             message = "The booking was rejected and the client was told why."
+        });
+    }
+    /// <summary>PC2: the fixed reasons an office can pick when it cancels a booking it accepted.</summary>
+    [HttpGet("cancel-reasons")]
+    public IActionResult CancelReasonList() =>
+        Ok(OfficeCancelReasons.All.Select(r => new OfficeCancelReasonDto { Code = r.Code.ToString(), TextAr = r.TextAr }));
+
+    /// <summary>PC2: the office cancels a booking it accepted, before the inspection starts.
+    /// The client sees the fixed reason; a paid booking is refunded in full.</summary>
+    /// <remarks>Error codes: INVALID_CANCEL_CODE, CANNOT_CANCEL, CANCEL_IN_PROGRESS, REFUND_FAILED.</remarks>
+    /// <param name="id">The booking id.</param>
+    /// <param name="req">The reason code.</param>
+    [HttpPost("{id:guid}/cancel")]
+    public async Task<IActionResult> Cancel(Guid id, OfficeCancelOrderRequest req)
+    {
+        var office = await GetMyOfficeAsync(track: false);
+        if (office is null) return NotFound(new { message = "No office is linked to this account." });
+        if (office.Status == OfficeStatus.Suspended)
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "This office is suspended. Please contact support." });
+
+        if (!Enum.TryParse<OfficeCancelCode>(req.Code, ignoreCase: true, out var code) || !Enum.IsDefined(code))
+            return BadRequest(new { message = "Choose one of the cancel reasons.", code = "INVALID_CANCEL_CODE" });
+        var reason = OfficeCancelReasons.Find(code).TextAr;
+
+        var actorId = CurrentUserId!.Value;
+        Booking booking;
+        decimal? refundAmount = null;
+
+        await using (var tx = await Db.Database.BeginTransactionAsync())
+        {
+            // The same lock as the client's pay and cancel: only one of them runs at a time
+            if (!await SqlLocks.TryAcquireAsync(Db, $"booking-pay:{id}"))
+                return Conflict(new { message = "This booking is being updated. Try again in a moment.", code = "CANCEL_IN_PROGRESS" });
+
+            var found = await Db.Bookings
+                .Include(b => b.Payment)
+                .Include(b => b.Client)
+                .Include(b => b.Engineer).ThenInclude(e => e!.User)
+                .FirstOrDefaultAsync(b => b.Id == id && b.OfficeId == office.Id);
+            if (found is null) return NotFound(new { message = "Booking not found." });
+            booking = found;
+
+            if (!OfficeCancellable.Contains(booking.Status))
+                return Conflict(new
+                {
+                    message = $"This booking can't be cancelled now (it is {booking.Status}).",
+                    code = "CANNOT_CANCEL"
+                });
+
+            // A paid booking: refund everything first; if the refund fails, nothing is cancelled
+            if (booking.Status == BookingStatus.Paid && booking.Payment is { Status: PaymentStatus.Paid } payment)
+            {
+                if (!await RefundPolicy.TryRefundAsync(_payments, payment, RefundPolicy.OfficeCancelPercent))
+                    return StatusCode(StatusCodes.Status502BadGateway, new
+                    {
+                        message = "The refund could not be made. Please try again.",
+                        code = "REFUND_FAILED"
+                    });
+                refundAmount = payment.RefundAmount;
+            }
+
+            booking.CancelledByRole = UserRole.Office;
+            booking.CancellationReason = reason;
+            var note = refundAmount is null ? reason : $"{reason} (refund {refundAmount:0.##} JOD, 100%)";
+            BookingWorkflow.Move(Db, booking, BookingStatus.Cancelled, actorId, note);
+
+            Db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = actorId,
+                OfficeId = office.Id,
+                Action = "BookingCancelledByOffice",
+                OldValue = $"{booking.ScheduledDate:yyyy-MM-dd}",
+                NewValue = reason,
+                CreatedAt = DateTime.UtcNow
+            });
+
+            await Db.SaveChangesAsync();
+            await tx.CommitAsync();
+        }
+
+        var emailSent = false;
+        try
+        {
+            await _email.SendAsync(booking.Client.Email, "إلغاء موعد الفحص من المكتب - تفقّد",
+                $"مرحباً {booking.Client.FullName}،{Environment.NewLine}" +
+                $"نعتذر، قام {office.Name} بإلغاء موعد الفحص بتاريخ {booking.ScheduledDate:yyyy-MM-dd}.{Environment.NewLine}" +
+                $"السبب: {reason}" +
+                (refundAmount is null ? "" : $"{Environment.NewLine}تم استرجاع كامل المبلغ: {refundAmount:0.##} دينار.") +
+                $"{Environment.NewLine}يمكنك حجز موعد آخر من المنصة.");
+            emailSent = true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not email client about office-cancelled booking {BookingId}", booking.Id);
+        }
+
+        if (booking.Engineer is not null)
+        {
+            try
+            {
+                await _email.SendAsync(booking.Engineer.User.Email, "إلغاء فحص - تفقّد",
+                    $"مرحباً {booking.Engineer.User.FullName}،{Environment.NewLine}" +
+                    $"تم إلغاء الفحص بتاريخ {booking.ScheduledDate:yyyy-MM-dd}.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not email engineer about cancelled booking {BookingId}", booking.Id);
+            }
+        }
+
+        return Ok(new
+        {
+            id = booking.Id,
+            status = booking.Status.ToString(),
+            refund = refundAmount is null ? null : new { percent = RefundPolicy.OfficeCancelPercent, amount = refundAmount },
+            emailSent,
+            message = refundAmount is null ? "The booking was cancelled." : "The booking was cancelled and fully refunded."
         });
     }
 }
