@@ -25,6 +25,9 @@ public class Office
     public decimal RatingAvg { get; set; }
     public int RatingCount { get; set; }
 
+    // Paid "featured" placement: UTC end of the last featured day. null or a past time = not featured.
+    public DateTime? FeaturedUntil { get; set; }
+
     public ICollection<OfficeWorkingHour> WorkingHours { get; set; } = new List<OfficeWorkingHour>();
     public ICollection<OfficePrice> Prices { get; set; } = new List<OfficePrice>();
     public ICollection<Engineer> Engineers { get; set; } = new List<Engineer>();
