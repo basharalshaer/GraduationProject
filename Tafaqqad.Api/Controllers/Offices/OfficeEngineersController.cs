@@ -72,6 +72,7 @@ public class OfficeEngineersController : OfficeApiController
             Specialty = req.Specialty.Trim(),
             YearsExperience = req.YearsExperience,
             SyndicateNo = syndicateNo,
+            MaxDailyInspections = req.MaxDailyInspections,
             Status = EngineerStatus.Active
         };
         Db.Users.Add(user);
@@ -139,6 +140,7 @@ public class OfficeEngineersController : OfficeApiController
         engineer.Specialty = req.Specialty.Trim();
         engineer.YearsExperience = req.YearsExperience;
         engineer.SyndicateNo = syndicateNo;
+        if (req.MaxDailyInspections is int max) engineer.MaxDailyInspections = max;   // Task 4
 
         await Db.SaveChangesAsync();
         return Ok(ToDto(engineer, engineer.User));
@@ -262,6 +264,7 @@ public class OfficeEngineersController : OfficeApiController
         Specialty = e.Specialty,
         YearsExperience = e.YearsExperience,
         SyndicateNo = e.SyndicateNo,
+        MaxDailyInspections = e.MaxDailyInspections,
         Status = e.Status.ToString(),
         IsActivated = u.Status == UserStatus.Active && u.PasswordHash != null
     };

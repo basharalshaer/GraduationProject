@@ -16,4 +16,6 @@ public class Engineer
     public int YearsExperience { get; set; }
     public string SyndicateNo { get; set; } = string.Empty;
     public EngineerStatus Status { get; set; } = EngineerStatus.Active;
+    // Task 4: how many inspections the office lets this engineer take on one day (1–8)
+    public int MaxDailyInspections { get; set; } = 3;
 }

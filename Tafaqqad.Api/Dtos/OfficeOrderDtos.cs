@@ -76,7 +76,10 @@ public class AvailableEngineerDto
     public string FullName { get; set; } = string.Empty;
     public string Specialty { get; set; } = string.Empty;
     public int YearsExperience { get; set; }
-    public bool IsAvailable { get; set; }                     // false = busy with another inspection that day
+    public int MaxDailyInspections { get; set; }              // Task 4: the engineer's limit per day
+    public int AssignedThatDay { get; set; }                  // live bookings already on that day (not this one)
+    public int Remaining { get; set; }                        // how many more he can take that day
+    public bool IsAvailable { get; set; }                     // false = the day is full for him
 }
 
 public class AvailableEngineersResponse
