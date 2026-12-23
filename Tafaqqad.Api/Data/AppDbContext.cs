@@ -144,6 +144,7 @@ public class AppDbContext : DbContext
         {
             e.Property(x => x.Specialty).HasMaxLength(80);
             e.Property(x => x.SyndicateNo).HasMaxLength(50);
+            e.Property(x => x.MaxDailyInspections).HasDefaultValue(3);   // Task 4: existing engineers get 3
             e.HasOne(x => x.User).WithOne().HasForeignKey<Engineer>(x => x.UserId);
             e.HasIndex(x => x.UserId).IsUnique();
             e.HasOne(x => x.Office).WithMany(o => o.Engineers).HasForeignKey(x => x.OfficeId);

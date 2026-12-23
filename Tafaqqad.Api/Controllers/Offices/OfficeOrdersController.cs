@@ -281,24 +281,40 @@ public class OfficeOrdersController : OfficeApiController
         var day = booking.ScheduledDate;
 
         // Only engineers who can actually work: active in the office AND an active login
-        var items = await Db.Engineers.AsNoTracking()
-            .Where(e => e.OfficeId == office.Id
-                && e.Status == EngineerStatus.Active && e.User.Status == UserStatus.Active)
-            .Select(e => new AvailableEngineerDto
+        var rows = await Db.Engineers.AsNoTracking()
+    .Where(e => e.OfficeId == office.Id
+        && e.Status == EngineerStatus.Active && e.User.Status == UserStatus.Active)
+    .Select(e => new
+    {
+        e.Id,
+        e.User.FullName,
+        e.Specialty,
+        e.YearsExperience,
+        e.MaxDailyInspections,
+        // Task 4: live bookings he already has that day (this booking itself doesn't count)
+        Assigned = Db.Bookings.Count(o => o.EngineerId == e.Id && o.ScheduledDate == day
+            && o.Id != booking.Id
+            && o.Status != BookingStatus.Rejected && o.Status != BookingStatus.Cancelled)
+    })
+    .ToListAsync();
+
+        var items = rows
+            .Select(r => new AvailableEngineerDto
             {
-                Id = e.Id,
-                FullName = e.User.FullName,
-                Specialty = e.Specialty,
-                YearsExperience = e.YearsExperience,
-                // Busy = another live booking on the same day (this booking itself doesn't count)
-                IsAvailable = !Db.Bookings.Any(o => o.EngineerId == e.Id && o.ScheduledDate == day
-                    && o.Id != booking.Id
-                    && o.Status != BookingStatus.Rejected && o.Status != BookingStatus.Cancelled)
+                Id = r.Id,
+                FullName = r.FullName,
+                Specialty = r.Specialty,
+                YearsExperience = r.YearsExperience,
+                MaxDailyInspections = r.MaxDailyInspections,
+                AssignedThatDay = r.Assigned,
+                Remaining = Math.Max(0, r.MaxDailyInspections - r.Assigned),
+                IsAvailable = r.Assigned < r.MaxDailyInspections
             })
             .OrderByDescending(e => e.IsAvailable)
+            .ThenByDescending(e => e.Remaining)
             .ThenByDescending(e => e.YearsExperience)
             .ThenBy(e => e.FullName)
-            .ToListAsync();
+            .ToList();
 
         return Ok(new AvailableEngineersResponse { Date = day, Items = items });
     }
@@ -368,11 +384,18 @@ public class OfficeOrdersController : OfficeApiController
             if (!await SqlLocks.TryAcquireAsync(Db, lockName))
                 return Conflict(new { message = "Please try again in a moment.", code = "ENGINEER_BUSY_TRY_AGAIN" });
 
-            var busy = await Db.Bookings.AnyAsync(o => o.EngineerId == engineer.Id
+                        // Task 4: the engineer can take up to MaxDailyInspections live bookings on one day
+            var assigned = await Db.Bookings.CountAsync(o => o.EngineerId == engineer.Id
                 && o.ScheduledDate == booking.ScheduledDate && o.Id != booking.Id
                 && o.Status != BookingStatus.Rejected && o.Status != BookingStatus.Cancelled);
-            if (busy)
-                return Conflict(new { message = "This engineer already has an inspection on that day.", code = "ENGINEER_BUSY" });
+            if (assigned >= engineer.MaxDailyInspections)
+                return Conflict(new
+                {
+                    message = $"This engineer's day is full ({assigned} of {engineer.MaxDailyInspections} inspections).",
+                    code = "ENGINEER_BUSY",
+                    limit = engineer.MaxDailyInspections,
+                    assigned
+                });
 
             booking.EngineerId = engineer.Id;
             booking.FinalPrice = finalPrice;

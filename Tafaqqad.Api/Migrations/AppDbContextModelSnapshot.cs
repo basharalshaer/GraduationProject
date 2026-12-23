@@ -208,6 +208,11 @@ namespace Tafaqqad.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int>("MaxDailyInspections")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(3);
+
                     b.Property<Guid>("OfficeId")
                         .HasColumnType("uniqueidentifier");
 
