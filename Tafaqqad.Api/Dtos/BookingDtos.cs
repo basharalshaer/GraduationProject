@@ -55,6 +55,8 @@ public class BookingPaymentDto
     public string Status { get; set; } = string.Empty;
     public decimal Amount { get; set; }
     public DateTime? PaidAt { get; set; }
+    public decimal? RefundAmount { get; set; }   // PC1
+    public DateTime? RefundedAt { get; set; }
 }
 
 public class BookingReportSummaryDto

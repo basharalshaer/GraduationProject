@@ -18,4 +18,9 @@ public class Payment
     /// The payment provider's transaction reference (for reconciliation and refunds).
     [MaxLength(100)]
     public string? ProviderRef { get; set; }
+    // PC1: money given back when a paid booking is cancelled
+    public decimal? RefundAmount { get; set; }
+    public DateTime? RefundedAt { get; set; }
+    [MaxLength(100)]
+    public string? RefundRef { get; set; }
 }

@@ -52,12 +52,15 @@ public class OfficeOrderDetailsDto
     public string Tab { get; set; } = string.Empty;
     public bool IsExpired { get; set; }                       // unpaid and its day has passed: no actions
     public bool NeedsDecision { get; set; }
+    public bool CanCancel { get; set; }                       // PC2: accepted, not started yet: show "cancel booking"
     public DateOnly ScheduledDate { get; set; }
     public DateTime CreatedAt { get; set; }
     public decimal InitialPrice { get; set; }
     public decimal? FinalPrice { get; set; }
     public string? PriceReason { get; set; }
     public string? RejectionReason { get; set; }
+    public string? CancelledBy { get; set; }                  // PC2: "Client" or "Office"
+    public string? CancellationReason { get; set; }
 
     public OfficeOrderClientDto Client { get; set; } = new();
     public BookingPropertyDto Property { get; set; } = new();
@@ -109,4 +112,16 @@ public class RejectionReasonDto
     public string Code { get; set; } = string.Empty;
     public string TextAr { get; set; } = string.Empty;
     public bool AllowsRebook { get; set; }
+}
+public class OfficeCancelOrderRequest
+{
+    /// PC2: EngineerUnavailable, OfficeEmergency or Other (GET api/office/orders/cancel-reasons)
+    [System.ComponentModel.DataAnnotations.Required]
+    public string? Code { get; set; }
+}
+
+public class OfficeCancelReasonDto
+{
+    public string Code { get; set; } = string.Empty;
+    public string TextAr { get; set; } = string.Empty;
 }
