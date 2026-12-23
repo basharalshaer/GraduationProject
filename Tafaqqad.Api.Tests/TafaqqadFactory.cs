@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -65,6 +66,11 @@ public class TafaqqadFactory : WebApplicationFactory<Program>
             services.RemoveAll<IReportExplainer>();
             services.AddSingleton<FakeExplainer>();
             services.AddSingleton<IReportExplainer>(sp => sp.GetRequiredService<FakeExplainer>());
+
+            // Every test client has no IP address, so the whole suite shares one "unknown" partition of the
+            // global limit (300 requests per minute). A big suite goes over it and fails with 429 at random.
+            // Only the global backstop is turned off; the per-endpoint policies (login, public-form...) stay on.
+            services.PostConfigure<RateLimiterOptions>(options => options.GlobalLimiter = null);
         });
     }
 
