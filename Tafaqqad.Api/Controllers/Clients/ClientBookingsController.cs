@@ -43,7 +43,7 @@ public class ClientBookingsController : ClientApiController
     /// An unpaid booking whose day has passed (Jordan calendar). Nothing can happen to it any more:
     /// the office can't accept it and the client can't approve or pay. It is worked out from the date
     /// (no status change, no background job): shown in the "closed" tab and not counted as open.
-    private static bool IsExpired(BookingStatus status, DateOnly date, DateOnly today) =>
+    internal static bool IsExpired(BookingStatus status, DateOnly date, DateOnly today) =>
         OpenStatuses.Contains(status) && date < today;
 
     /// The tab of a booking, taking expiry into account.
