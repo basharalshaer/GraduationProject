@@ -28,6 +28,10 @@ public class AppDbContext : DbContext
     public DbSet<ReportItem> ReportItems => Set<ReportItem>();
     public DbSet<Review> Reviews => Set<Review>();
     public DbSet<Favorite> Favorites => Set<Favorite>();
+    public DbSet<AdRequest> AdRequests => Set<AdRequest>();
+    public DbSet<MaintenanceAd> MaintenanceAds => Set<MaintenanceAd>();
+    public DbSet<MaintenanceAdSection> MaintenanceAdSections => Set<MaintenanceAdSection>();
+    public DbSet<AdClick> AdClicks => Set<AdClick>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder cb)
@@ -48,6 +52,7 @@ public class AppDbContext : DbContext
         cb.Properties<SectionRating>().HaveConversion<string>().HaveMaxLength(30);
         cb.Properties<ItemRating>().HaveConversion<string>().HaveMaxLength(30);
         cb.Properties<RejectionReasonCode>().HaveConversion<string>().HaveMaxLength(30);
+        cb.Properties<AdRequestStatus>().HaveConversion<string>().HaveMaxLength(30);
 
         cb.Properties<decimal>().HavePrecision(18, 2);   // money and areas
     }
@@ -110,6 +115,52 @@ public class AppDbContext : DbContext
             e.Property(x => x.FileUrl).HasMaxLength(500);
             e.HasOne(x => x.Request).WithMany(r => r.Documents).HasForeignKey(x => x.RequestId)
              .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // ---- Ad requests (maintenance companies applying to advertise) ----
+        b.Entity<AdRequest>(e =>
+        {
+            e.Property(x => x.ReferenceNo).HasMaxLength(30);
+            e.HasIndex(x => x.ReferenceNo).IsUnique();
+            e.Property(x => x.CompanyName).HasMaxLength(200);
+            e.Property(x => x.ContactName).HasMaxLength(150);
+            e.Property(x => x.Email).HasMaxLength(256);
+            e.HasIndex(x => x.Email);
+            e.Property(x => x.Phone).HasMaxLength(30);
+            e.Property(x => x.WebsiteUrl).HasMaxLength(500);
+            e.Property(x => x.Description).HasMaxLength(300);
+            e.Property(x => x.ImagePath).HasMaxLength(500);
+            e.Property(x => x.AdminNotes).HasMaxLength(1000);
+            e.HasIndex(x => x.Status);
+            e.HasOne(x => x.ReviewedByUser).WithMany().HasForeignKey(x => x.ReviewedByUserId);
+        });
+
+        // ---- Maintenance ads (approved ad requests) ----
+        b.Entity<MaintenanceAd>(e =>
+        {
+            e.Property(x => x.CompanyName).HasMaxLength(200);
+            e.Property(x => x.Description).HasMaxLength(300);
+            e.Property(x => x.Phone).HasMaxLength(30);
+            e.Property(x => x.WebsiteUrl).HasMaxLength(500);
+            e.Property(x => x.ImagePath).HasMaxLength(500);
+            e.HasIndex(x => x.AdRequestId).IsUnique();   // one ad per request: two admins cannot approve the same request twice
+            e.HasIndex(x => x.EndsAt);
+            e.HasOne(x => x.AdRequest).WithMany().HasForeignKey(x => x.AdRequestId);
+        });
+
+        b.Entity<MaintenanceAdSection>(e =>
+        {
+            e.HasKey(x => new { x.AdId, x.SectionTypeId });
+            e.HasOne(x => x.Ad).WithMany(a => a.Sections).HasForeignKey(x => x.AdId)
+             .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.SectionType).WithMany().HasForeignKey(x => x.SectionTypeId);
+        });
+
+        b.Entity<AdClick>(e =>
+        {
+            e.HasOne(x => x.Ad).WithMany(a => a.Clicks).HasForeignKey(x => x.AdId)
+             .OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.AdId, x.CreatedAt });   // clicks of one ad over time
         });
 
         // ---- Offices ----

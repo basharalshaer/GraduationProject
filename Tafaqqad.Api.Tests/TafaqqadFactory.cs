@@ -17,6 +17,9 @@ public class TafaqqadFactory : WebApplicationFactory<Program>
     public const string AdminEmail = "admin@tests.local";
     public const string AdminPassword = "Admin@12345";   // test only
 
+    /// AD2: a test client can send this header to choose the IP address the app sees for it
+    public const string TestIpHeader = "X-Test-Ip";
+
     // Set TAFAQQAD_TEST_CONNECTION to use another SQL Server. The database name must end with _Tests.
     private static readonly string ConnectionString =
         Environment.GetEnvironmentVariable("TAFAQQAD_TEST_CONNECTION")
@@ -62,6 +65,10 @@ public class TafaqqadFactory : WebApplicationFactory<Program>
             services.AddSingleton<FakeEmailSender>();
             services.AddSingleton<IAppEmailSender>(sp => sp.GetRequiredService<FakeEmailSender>());
 
+            // AD2: every test client has no IP, so without this the "public-form" limit (5 an hour per IP) would be
+            // counted for the whole suite. With the header above, each test can count its own.
+            services.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, TestIpStartupFilter>();
+
             // E1: no real AI in the tests. Off by default; a test turns it on with FakeExplainer.Enabled.
             services.RemoveAll<IReportExplainer>();
             services.AddSingleton<FakeExplainer>();
@@ -72,6 +79,28 @@ public class TafaqqadFactory : WebApplicationFactory<Program>
             // Only the global backstop is turned off; the per-endpoint policies (login, public-form...) stay on.
             services.PostConfigure<RateLimiterOptions>(options => options.GlobalLimiter = null);
         });
+    }
+
+    /// Runs before the rate limiter and sets the client IP from the test header
+    private sealed class TestIpStartupFilter : Microsoft.AspNetCore.Hosting.IStartupFilter
+    {
+        public Action<Microsoft.AspNetCore.Builder.IApplicationBuilder> Configure(
+            Action<Microsoft.AspNetCore.Builder.IApplicationBuilder> next) =>
+            app =>
+            {
+                // The plain IApplicationBuilder.Use: no extra using is needed
+                app.Use(nextMiddleware => async context =>
+                {
+                    if (context.Request.Headers.TryGetValue(TestIpHeader, out var value)
+                        && System.Net.IPAddress.TryParse(value.ToString(), out var address))
+                    {
+                        context.Connection.RemoteIpAddress = address;
+                    }
+
+                    await nextMiddleware(context);
+                });
+                next(app);
+            };
     }
 
     private static void Set(string name, string value) =>
