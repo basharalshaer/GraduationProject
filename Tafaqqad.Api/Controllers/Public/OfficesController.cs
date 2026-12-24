@@ -119,6 +119,52 @@ public class OfficesController : ControllerBase
         });
     }
 
+    /// <summary>Featured offices for the home page: Active offices whose paid featured period has not ended, in random order.</summary>
+    /// <param name="count">How many offices to return (1-8, default 4).</param>
+    [HttpGet("featured")]
+    public async Task<IActionResult> Featured([FromQuery] int count = 4)
+    {
+        count = Math.Clamp(count, 1, 8);
+        var now = DateTime.UtcNow;
+
+        var rows = await _db.Offices.AsNoTracking()
+            .Where(o => o.Status == OfficeStatus.Active && o.FeaturedUntil > now)
+            .OrderBy(o => Guid.NewGuid())   // random order, so every featured office gets a fair share of views
+            .Take(count)
+            .Select(o => new
+            {
+                o.Id,
+                o.Name,
+                o.City,
+                o.LogoUrl,
+                o.RatingAvg,
+                o.RatingCount,
+                o.DailyCapacity,
+                StartingPricePerM2 = _db.OfficePrices
+                    .Where(p => p.OfficeId == o.Id)
+                    .Min(p => (decimal?)p.PricePerM2),
+                EngineerCount = _db.Engineers.Count(e => e.OfficeId == o.Id
+                    && e.Status == EngineerStatus.Active && e.User.Status == UserStatus.Active)
+            })
+            .ToListAsync();
+
+        return Ok(new
+        {
+            items = rows.Select(r => new PublicOfficeListItemDto
+            {
+                Id = r.Id,
+                Name = r.Name,
+                City = r.City,
+                LogoUrl = PublicLogoUrl(r.Id, r.LogoUrl),
+                RatingAvg = r.RatingAvg,
+                RatingCount = r.RatingCount,
+                EngineerCount = r.EngineerCount,
+                DailyCapacity = r.DailyCapacity,
+                StartingPricePerM2 = r.StartingPricePerM2
+            }).ToList()
+        });
+    }
+
     /// <summary>Compares 2 to 4 Active offices side by side.</summary>
     /// <param name="ids">Office ids separated by commas. Unavailable offices are returned in missingIds.</param>
     [HttpGet("compare")]

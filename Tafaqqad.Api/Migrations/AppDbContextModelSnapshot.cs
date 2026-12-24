@@ -360,6 +360,9 @@ namespace Tafaqqad.Api.Migrations
                     b.Property<string>("Description")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<DateTime?>("FeaturedUntil")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("LicenseNo")
                         .IsRequired()
                         .HasMaxLength(50)
