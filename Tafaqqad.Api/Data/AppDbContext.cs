@@ -249,6 +249,8 @@ public class AppDbContext : DbContext
             e.HasIndex(x => x.ReportNo).IsUnique();
             e.Property(x => x.PdfUrl).HasMaxLength(500);
             e.Property(x => x.SealUrl).HasMaxLength(500);
+            e.Property(x => x.VerifyToken).HasMaxLength(32);
+            e.HasIndex(x => x.VerifyToken).IsUnique();   // V1: many reports may have none (SQL Server skips the empty ones)
             e.Property(x => x.AiModel).HasMaxLength(100);
             e.HasOne(x => x.Booking).WithOne(x => x.Report).HasForeignKey<InspectionReport>(x => x.BookingId);
             e.HasIndex(x => x.BookingId).IsUnique();
