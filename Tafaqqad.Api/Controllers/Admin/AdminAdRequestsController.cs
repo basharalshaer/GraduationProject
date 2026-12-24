@@ -142,6 +142,110 @@ public class AdminAdRequestsController : ControllerBase
         return PhysicalFile(path, contentType);
     }
 
+    // POST api/admin/ad-requests/{id}/approve   { "sectionTypeIds": ["..."], "until": "2027-01-31" }
+    // Creates the ad. The deal and the payment happen outside the platform; the admin picks where the ad shows
+    // and its last day (Jordan calendar). It starts now.
+    [HttpPost("{id:guid}/approve")]
+    public async Task<IActionResult> Approve(Guid id, ApproveAdRequestBody body)
+    {
+        var sectionIds = (body.SectionTypeIds ?? new List<Guid>()).Distinct().ToList();
+        if (sectionIds.Count == 0)
+            return BadRequest(new { message = "Choose at least one report section.", code = "SECTIONS_REQUIRED" });
+        if (sectionIds.Count > 20)
+            return BadRequest(new { message = "Unknown report section.", code = "INVALID_SECTIONS" });
+
+        var until = body.Until!.Value;   // [Required] guarantees a value
+        if (!AdSchedule.IsValidLastDay(until))
+            return BadRequest(new
+            {
+                message = $"The last day must be today or later, and at most {AdSchedule.MaxDays} days from today.",
+                code = "INVALID_UNTIL"
+            });
+
+        var sections = await _db.SectionTypes.AsNoTracking()
+            .Where(t => sectionIds.Contains(t.Id))
+            .OrderBy(t => t.SortOrder)
+            .Select(t => new { t.Id, t.NameAr })
+            .ToListAsync();
+        if (sections.Count != sectionIds.Count)
+            return BadRequest(new { message = "Unknown report section.", code = "INVALID_SECTIONS" });
+
+        var request = await _db.AdRequests.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id);
+        if (request is null) return NotFound(new { message = "Request not found.", code = "NOT_FOUND" });
+        if (request.Status != AdRequestStatus.Pending)
+            return Conflict(NotPending(request.Status));
+
+        var adminId = AdminId;
+        Guid? reviewer = adminId;
+        var now = DateTime.UtcNow;
+        DateTime? reviewedAt = now;
+
+        var ad = new MaintenanceAd
+        {
+            Id = Guid.NewGuid(),
+            AdRequestId = request.Id,
+            // The ad keeps its own copy of the texts; the image file is the request's file
+            CompanyName = request.CompanyName,
+            Description = request.Description,
+            Phone = request.Phone,
+            WebsiteUrl = request.WebsiteUrl,
+            ImagePath = request.ImagePath,
+            StartsAt = now,
+            EndsAt = AdSchedule.CutOffUtc(until),
+            CreatedAt = now,
+            Sections = sections.Select(s => new MaintenanceAdSection { SectionTypeId = s.Id }).ToList()
+        };
+
+        try
+        {
+            await using var tx = await _db.Database.BeginTransactionAsync();
+
+            // Only a row that is still pending: two admins (or an approve and a reject) at the same moment can't both succeed
+            var changed = await _db.AdRequests
+                .Where(r => r.Id == id && r.Status == AdRequestStatus.Pending)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(r => r.Status, AdRequestStatus.Approved)
+                    .SetProperty(r => r.ReviewedByUserId, reviewer)
+                    .SetProperty(r => r.ReviewedAt, reviewedAt)
+                    .SetProperty(r => r.AdminNotes, (string?)null));
+            if (changed == 0)
+                return Conflict(NotPending(AdRequestStatus.Approved));
+
+            _db.MaintenanceAds.Add(ad);
+            _db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                ActorUserId = adminId,
+                Action = "AdApproved",
+                NewValue = $"{request.ReferenceNo}: {AdSchedule.AsUtcText(ad.EndsAt)}",   // request number, then the cut-off
+                CreatedAt = now
+            });
+            await _db.SaveChangesAsync();
+            await tx.CommitAsync();
+        }
+        catch (DbUpdateException ex)
+        {
+            _log.LogWarning(ex, "Could not save the ad for request {ReferenceNo}", request.ReferenceNo);
+            return Conflict(new { message = "Could not approve this request. Try again.", code = "APPROVE_FAILED" });
+        }
+
+        // After saving: a failed email never undoes the decision
+        var emailSent = await TrySendAsync(request.Email, "تمت الموافقة على إعلانك في تفقّد",
+            $"أهلاً {request.ContactName}،{Environment.NewLine}" +
+            $"تمت الموافقة على إعلان {request.CompanyName} (رقم الطلب {request.ReferenceNo}).{Environment.NewLine}" +
+            $"سيظهر الإعلان في أقسام التقارير التالية: {string.Join("، ", sections.Select(s => s.NameAr))}.{Environment.NewLine}" +
+            $"مدة الإعلان حتى {until:yyyy-MM-dd} (شاملةً هذا اليوم).");
+
+        return Ok(new
+        {
+            adId = ad.Id,
+            startsAt = ad.StartsAt,
+            endsAt = ad.EndsAt,
+            emailSent,
+            message = emailSent ? "Approved. The company was emailed." : "Approved, but the email could not be sent."
+        });
+    }
+
     // POST api/admin/ad-requests/{id}/reject   { "reason": "..." }
     [HttpPost("{id:guid}/reject")]
     public async Task<IActionResult> Reject(Guid id, ReasonBody body)
