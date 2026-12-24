@@ -29,6 +29,8 @@ public class AppDbContext : DbContext
     public DbSet<Review> Reviews => Set<Review>();
     public DbSet<Favorite> Favorites => Set<Favorite>();
     public DbSet<AdRequest> AdRequests => Set<AdRequest>();
+    public DbSet<MaintenanceAd> MaintenanceAds => Set<MaintenanceAd>();
+    public DbSet<MaintenanceAdSection> MaintenanceAdSections => Set<MaintenanceAdSection>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder cb)
@@ -130,6 +132,27 @@ public class AppDbContext : DbContext
             e.Property(x => x.AdminNotes).HasMaxLength(1000);
             e.HasIndex(x => x.Status);
             e.HasOne(x => x.ReviewedByUser).WithMany().HasForeignKey(x => x.ReviewedByUserId);
+        });
+
+        // ---- Maintenance ads (approved ad requests) ----
+        b.Entity<MaintenanceAd>(e =>
+        {
+            e.Property(x => x.CompanyName).HasMaxLength(200);
+            e.Property(x => x.Description).HasMaxLength(300);
+            e.Property(x => x.Phone).HasMaxLength(30);
+            e.Property(x => x.WebsiteUrl).HasMaxLength(500);
+            e.Property(x => x.ImagePath).HasMaxLength(500);
+            e.HasIndex(x => x.AdRequestId).IsUnique();   // one ad per request: two admins cannot approve the same request twice
+            e.HasIndex(x => x.EndsAt);
+            e.HasOne(x => x.AdRequest).WithMany().HasForeignKey(x => x.AdRequestId);
+        });
+
+        b.Entity<MaintenanceAdSection>(e =>
+        {
+            e.HasKey(x => new { x.AdId, x.SectionTypeId });
+            e.HasOne(x => x.Ad).WithMany(a => a.Sections).HasForeignKey(x => x.AdId)
+             .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.SectionType).WithMany().HasForeignKey(x => x.SectionTypeId);
         });
 
         // ---- Offices ----

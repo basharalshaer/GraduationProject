@@ -419,6 +419,75 @@ namespace Tafaqqad.Api.Migrations
                     b.ToTable("InspectionReports");
                 });
 
+            modelBuilder.Entity("Tafaqqad.Api.Models.Entities.MaintenanceAd", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AdRequestId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("CompanyName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("DeactivatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateTime>("EndsAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ImagePath")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("Phone")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime>("StartsAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("WebsiteUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AdRequestId")
+                        .IsUnique();
+
+                    b.HasIndex("EndsAt");
+
+                    b.ToTable("MaintenanceAds");
+                });
+
+            modelBuilder.Entity("Tafaqqad.Api.Models.Entities.MaintenanceAdSection", b =>
+                {
+                    b.Property<Guid>("AdId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("SectionTypeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("AdId", "SectionTypeId");
+
+                    b.HasIndex("SectionTypeId");
+
+                    b.ToTable("MaintenanceAdSections");
+                });
+
             modelBuilder.Entity("Tafaqqad.Api.Models.Entities.Office", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1160,6 +1229,36 @@ namespace Tafaqqad.Api.Migrations
                     b.Navigation("Engineer");
                 });
 
+            modelBuilder.Entity("Tafaqqad.Api.Models.Entities.MaintenanceAd", b =>
+                {
+                    b.HasOne("Tafaqqad.Api.Models.Entities.AdRequest", "AdRequest")
+                        .WithMany()
+                        .HasForeignKey("AdRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("AdRequest");
+                });
+
+            modelBuilder.Entity("Tafaqqad.Api.Models.Entities.MaintenanceAdSection", b =>
+                {
+                    b.HasOne("Tafaqqad.Api.Models.Entities.MaintenanceAd", "Ad")
+                        .WithMany("Sections")
+                        .HasForeignKey("AdId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Tafaqqad.Api.Models.Entities.SectionType", "SectionType")
+                        .WithMany()
+                        .HasForeignKey("SectionTypeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Ad");
+
+                    b.Navigation("SectionType");
+                });
+
             modelBuilder.Entity("Tafaqqad.Api.Models.Entities.Office", b =>
                 {
                     b.HasOne("Tafaqqad.Api.Models.Entities.User", "OwnerUser")
@@ -1348,6 +1447,11 @@ namespace Tafaqqad.Api.Migrations
                 });
 
             modelBuilder.Entity("Tafaqqad.Api.Models.Entities.InspectionReport", b =>
+                {
+                    b.Navigation("Sections");
+                });
+
+            modelBuilder.Entity("Tafaqqad.Api.Models.Entities.MaintenanceAd", b =>
                 {
                     b.Navigation("Sections");
                 });
