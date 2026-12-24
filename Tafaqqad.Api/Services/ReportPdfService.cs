@@ -16,18 +16,20 @@ public class ReportPdfService : IReportPdfService
 {
     private readonly AppDbContext _db;
     private readonly IFileStorage _files;
+    private readonly IConfiguration _config;   // V3: the site address inside the QR
 
-    public ReportPdfService(AppDbContext db, IFileStorage files)
+    public ReportPdfService(AppDbContext db, IFileStorage files, IConfiguration config)
     {
         _db = db;
         _files = files;
+        _config = config;
     }
 
     public async Task<string?> EnsurePdfAsync(Guid reportId)
     {
         var info = await _db.InspectionReports.AsNoTracking()
             .Where(r => r.Id == reportId && r.Status == ReportStatus.Issued)
-            .Select(r => new { r.ReportNo, r.PdfUrl, r.AiStatus, r.AiGeneratedAt, r.SealUrl })
+            .Select(r => new { r.ReportNo, r.PdfUrl, r.AiStatus, r.AiGeneratedAt, r.SealUrl, r.VerifyToken })
             .FirstOrDefaultAsync();
         if (info is null) return null;
 
@@ -65,7 +67,12 @@ public class ReportPdfService : IReportPdfService
             && FileSignature.DetectImage(sealFull) is not null)
             sealPath = sealFull;
 
-        var bytes = ReportPdfBuilder.Build(report, photoPaths, sealPath);
+        // V3: the public page that confirms this report (reports issued before V1 have no code, so no QR)
+        var verifyUrl = info.VerifyToken is null
+            ? null
+            : $"{_config["App:FrontendBaseUrl"]!.TrimEnd('/')}/verify/{info.VerifyToken}";
+
+        var bytes = ReportPdfBuilder.Build(report, photoPaths, sealPath, verifyUrl);
         var relative = await _files.SaveBytesAsync(bytes, $"reports/{reportId}", $"{info.ReportNo}.pdf");
 
         // Remember where it is (a small update: only this column)

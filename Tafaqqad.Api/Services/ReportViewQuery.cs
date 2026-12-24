@@ -31,6 +31,7 @@ public static class ReportViewQuery
                 OfficeName = x.Booking.Office.Name,
                 EngineerName = x.Engineer.User.FullName,
                 EngineerSpecialty = x.Engineer.Specialty,
+                EngineerSyndicateNo = x.Engineer.SyndicateNo,
                 x.Booking.Property,
                 Sections = x.Sections.Select(s => new
                 {
@@ -72,6 +73,7 @@ public static class ReportViewQuery
             OfficeName = r.OfficeName,
             EngineerName = r.EngineerName,
             EngineerSpecialty = r.EngineerSpecialty,
+            EngineerSyndicateNo = r.EngineerSyndicateNo,
             Property = BookingPropertyDto.From(r.Property),
             AiStatus = r.AiStatus.ToString(),
             AiExplanation = r.AiStatus == AiExplanationStatus.Ready ? ParseExplanation(r.AiExplanationJson) : null,
@@ -84,7 +86,10 @@ public static class ReportViewQuery
                     Id = s.Id,
                     Photos = s.Photos.Select(p => new ReportPhoto
                     {
-                        Id = p.Id, Caption = p.Caption, SortOrder = p.SortOrder, ReportItemId = p.ReportItemId
+                        Id = p.Id,
+                        Caption = p.Caption,
+                        SortOrder = p.SortOrder,
+                        ReportItemId = p.ReportItemId
                     }).ToList()
                 };
                 return new ReportSectionDto

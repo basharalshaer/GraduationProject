@@ -6,10 +6,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Tafaqqad.Api.Data;
 using Tafaqqad.Api.Models.Entities;
 using Tafaqqad.Api.Models.Enums;
+using Tafaqqad.Api.Services;
 
 namespace Tafaqqad.Api.Tests;
 
-/// V1 + V2: the random code of an issued report, and the public page that checks it.
+/// V1 to V3: the random code of an issued report, the public page that checks it, and its QR on the PDF.
 [Collection(ApiCollection.Name)]
 public class ReportVerifyTests
 {
@@ -138,5 +139,33 @@ public class ReportVerifyTests
         }
 
         await AssertNotFoundAsync(token);
+    }
+
+    [Fact]
+    public async Task The_pdf_of_an_issued_report_is_made_and_the_report_carries_the_syndicate_number()
+    {
+        var draft = await CompleteDraftAsync();
+        var report = await IssueAsync(draft);
+        var clientHttp = _factory.CreateClientFor(draft.Client);
+
+        var pdf = await clientHttp.GetAsync($"/api/reports/{report.Id}/pdf");
+        Assert.Equal(HttpStatusCode.OK, pdf.StatusCode);
+
+        var view = await clientHttp.GetFromJsonAsync<JsonElement>($"/api/client/bookings/{draft.BookingId}/report");
+        Assert.StartsWith("SYN-", view.GetProperty("engineerSyndicateNo").GetString());
+    }
+
+    [Fact]
+    public async Task The_pdf_draws_the_qr_only_when_there_is_a_link()
+    {
+        var report = await IssueAsync(await CompleteDraftAsync());
+        var view = await _factory.QueryAsync(db => ReportViewQuery.FindAsync(db, r => r.Id == report.Id));
+        Assert.NotNull(view);
+
+        var noPhotos = new Dictionary<Guid, string>();
+        var without = ReportPdfBuilder.Build(view, noPhotos);
+        var with = ReportPdfBuilder.Build(view, noPhotos, verifyUrl: $"http://localhost:5173/verify/{report.VerifyToken}");
+
+        Assert.True(with.Length > without.Length, "The PDF with a link should also hold the QR image.");
     }
 }

@@ -17,6 +17,7 @@ public class ReportViewDto
     public string OfficeName { get; set; } = string.Empty;
     public string EngineerName { get; set; } = string.Empty;
     public string EngineerSpecialty { get; set; } = string.Empty;
+    public string EngineerSyndicateNo { get; set; } = string.Empty;   // V3: printed on the PDF beside the engineer
     public BookingPropertyDto Property { get; set; } = new();
     public List<ReportSectionDto> Sections { get; set; } = new();
 
