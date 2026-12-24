@@ -31,6 +31,7 @@ public class AppDbContext : DbContext
     public DbSet<AdRequest> AdRequests => Set<AdRequest>();
     public DbSet<MaintenanceAd> MaintenanceAds => Set<MaintenanceAd>();
     public DbSet<MaintenanceAdSection> MaintenanceAdSections => Set<MaintenanceAdSection>();
+    public DbSet<AdClick> AdClicks => Set<AdClick>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder cb)
@@ -153,6 +154,13 @@ public class AppDbContext : DbContext
             e.HasOne(x => x.Ad).WithMany(a => a.Sections).HasForeignKey(x => x.AdId)
              .OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.SectionType).WithMany().HasForeignKey(x => x.SectionTypeId);
+        });
+
+        b.Entity<AdClick>(e =>
+        {
+            e.HasOne(x => x.Ad).WithMany(a => a.Clicks).HasForeignKey(x => x.AdId)
+             .OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.AdId, x.CreatedAt });   // clicks of one ad over time
         });
 
         // ---- Offices ----

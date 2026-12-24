@@ -22,6 +22,25 @@ namespace Tafaqqad.Api.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("Tafaqqad.Api.Models.Entities.AdClick", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AdId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AdId", "CreatedAt");
+
+                    b.ToTable("AdClicks");
+                });
+
             modelBuilder.Entity("Tafaqqad.Api.Models.Entities.AdRequest", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1080,6 +1099,17 @@ namespace Tafaqqad.Api.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("Tafaqqad.Api.Models.Entities.AdClick", b =>
+                {
+                    b.HasOne("Tafaqqad.Api.Models.Entities.MaintenanceAd", "Ad")
+                        .WithMany("Clicks")
+                        .HasForeignKey("AdId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Ad");
+                });
+
             modelBuilder.Entity("Tafaqqad.Api.Models.Entities.AdRequest", b =>
                 {
                     b.HasOne("Tafaqqad.Api.Models.Entities.User", "ReviewedByUser")
@@ -1453,6 +1483,8 @@ namespace Tafaqqad.Api.Migrations
 
             modelBuilder.Entity("Tafaqqad.Api.Models.Entities.MaintenanceAd", b =>
                 {
+                    b.Navigation("Clicks");
+
                     b.Navigation("Sections");
                 });
 
