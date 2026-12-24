@@ -74,6 +74,8 @@ public class AdminAdListItem
     public DateTime EndsAt { get; set; }                   // UTC cut-off: the ad ran through the day before it
     public DateTime? DeactivatedAt { get; set; }
     public string State { get; set; } = string.Empty;      // Active, Expired or Deactivated
+    public int Clicks { get; set; }                        // all time (an estimate: see AdsController.Click)
+    public int ClicksLast30Days { get; set; }
     public List<AdSectionDto> Sections { get; set; } = new();
 }
 

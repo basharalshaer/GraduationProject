@@ -42,6 +42,7 @@ public class AdminAdsController : ControllerBase
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
         var now = DateTime.UtcNow;
+        var since = now.AddDays(-30);
 
         var all = _db.MaintenanceAds.AsNoTracking();
         // A stopped ad counts as Deactivated even if its last day has also passed
@@ -89,6 +90,8 @@ public class AdminAdsController : ControllerBase
                 StartsAt = a.StartsAt,
                 EndsAt = a.EndsAt,
                 DeactivatedAt = a.DeactivatedAt,
+                Clicks = a.Clicks.Count(),
+                ClicksLast30Days = a.Clicks.Count(c => c.CreatedAt > since),
                 Sections = a.Sections
                     .OrderBy(s => s.SectionType.SortOrder)
                     .Select(s => new AdSectionDto { Id = s.SectionTypeId, Name = s.SectionType.NameAr })

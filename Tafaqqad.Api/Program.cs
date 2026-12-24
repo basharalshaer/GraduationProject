@@ -142,6 +142,16 @@ builder.Services.AddRateLimiter(options =>
             Window = TimeSpan.FromHours(1),
             QueueLimit = 0
         }));
+
+    // Clicks on an ad: a few real clicks per minute, but not a script
+    options.AddPolicy("ad-click", http =>
+        RateLimitPartition.GetFixedWindowLimiter(ClientIp(http), _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 20,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+
     // Creating bookings: per logged-in user (falls back to IP)
     options.AddPolicy("create-booking", http =>
         RateLimitPartition.GetFixedWindowLimiter(
