@@ -84,7 +84,8 @@ public class ClientBookingsController : ClientApiController
     /// <summary>Creates a booking request for an Active office.</summary>
     /// <remarks>
     /// The starting price is the office's price per m2 for the property type times the area, rounded to 2 decimals.
-    /// Error codes: PRICE_NOT_FOUND (type unknown or not priced by this office), LOCATION_INCOMPLETE, INVALID_LOCATION_URL, LOCATION_REQUIRED, DATE_TOO_SOON, DATE_TOO_FAR,
+    /// The property is a new one (propertyType + property) or a saved one of this client (propertyId).
+    /// Error codes: PROPERTY_NOT_FOUND, PRICE_NOT_FOUND (type unknown or not priced by this office), LOCATION_INCOMPLETE, INVALID_LOCATION_URL, LOCATION_REQUIRED, DATE_TOO_SOON, DATE_TOO_FAR,
     /// OFFICE_CLOSED, TOO_MANY_OPEN_BOOKINGS, DUPLICATE_BOOKING, FULLY_BOOKED, SLOT_BUSY, ACCOUNT_NOT_ACTIVE.
     /// </remarks>
     [HttpPost]
@@ -100,7 +101,18 @@ public class ClientBookingsController : ClientApiController
             return StatusCode(StatusCodes.Status403Forbidden,
                 new { message = "Your account is not active.", code = "ACCOUNT_NOT_ACTIVE" });
 
-        var p = req.Property!;
+        // P2: booking again for a saved property. Someone else's property looks the same as an unknown one.
+        Property? saved = null;
+        if (req.PropertyId is Guid propertyId)
+        {
+            saved = await Db.Properties.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.Id == propertyId && x.ClientId == clientId);
+            if (saved is null)
+                return NotFound(new { message = "Property not found.", code = "PROPERTY_NOT_FOUND" });
+        }
+
+        // From here on, a saved property goes through the same checks as a new one
+        var p = saved is null ? req.Property! : InputOf(saved);
         if ((p.Lat is null) != (p.Lng is null))
             return BadRequest(new { message = "Send both latitude and longitude, or neither.", code = "LOCATION_INCOMPLETE" });
 
@@ -124,7 +136,7 @@ public class ClientBookingsController : ClientApiController
         if (office is null) return NotFound(new { message = "Office not found." });
 
         // 2) The office must price this property type
-        if (!Enum.TryParse<PropertyType>(req.PropertyType, ignoreCase: true, out var propertyType) || !Enum.IsDefined(propertyType))
+        if (!Enum.TryParse<PropertyType>(saved?.Type.ToString() ?? req.PropertyType, ignoreCase: true, out var propertyType) || !Enum.IsDefined(propertyType))
             return BadRequest(new { message = "This property type is not offered by this office.", code = "PRICE_NOT_FOUND" });
         var price = await Db.OfficePrices.AsNoTracking()
             .FirstOrDefaultAsync(x => x.PropertyType == propertyType && x.OfficeId == office.Id);
@@ -179,7 +191,7 @@ public class ClientBookingsController : ClientApiController
             if (taken >= office.DailyCapacity)
                 return Conflict(new { message = "The office is fully booked on this day. Choose another date.", code = "FULLY_BOOKED" });
 
-            property = new Property
+            property = saved ?? new Property
             {
                 Id = Guid.NewGuid(),
                 ClientId = clientId.Value,
@@ -209,7 +221,7 @@ public class ClientBookingsController : ClientApiController
                 CreatedAt = now
             };
 
-            Db.Properties.Add(property);
+            if (saved is null) Db.Properties.Add(property);   // P2: a saved property already has its row
             Db.Bookings.Add(booking);
             Db.BookingStatusHistories.Add(new BookingStatusHistory
             {
@@ -256,6 +268,23 @@ public class ClientBookingsController : ClientApiController
             Message = "Your request was sent. The office will reply with the final price."
         });
     }
+
+    /// P2: a saved property in the shape of the request, so Create has one path for both.
+    private static BookingPropertyInput InputOf(Property p) => new()
+    {
+        AreaM2 = p.AreaM2,
+        Floor = p.Floor,
+        Bedrooms = p.Bedrooms,
+        Bathrooms = p.Bathrooms,
+        BuildingAge = p.BuildingAge,
+        HasParking = p.HasParking,
+        HasElevator = p.HasElevator,
+        Address = p.Address,
+        Lat = p.Lat,
+        Lng = p.Lng,
+        LocationUrl = p.LocationUrl
+    };
+
     /// <summary> The client's own bookings, newest first, with counts per tab.</summary>
     /// <param name="tab">all (default), awaiting-office, awaiting-me, in-progress, completed or closed.</param>
     /// <param name="page">Page number, starting at 1.</param>
