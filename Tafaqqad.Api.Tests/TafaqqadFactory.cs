@@ -45,6 +45,8 @@ public class TafaqqadFactory : WebApplicationFactory<Program>
         Set("Seed__AdminPassword", AdminPassword);
         Set("BookingExpiry__Enabled", "false");   // task 2: the tests run the expiry themselves, never in the background
 
+        Set("Commission__Percent", "10");         // CM1
+
         // A fresh, migrated database. The app seeds the admin itself when it starts.
         var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(ConnectionString).Options;
         using var db = new AppDbContext(options);

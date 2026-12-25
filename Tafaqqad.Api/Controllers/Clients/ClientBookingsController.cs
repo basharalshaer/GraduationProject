@@ -1,6 +1,7 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Tafaqqad.Api.Data;
 using Tafaqqad.Api.Dtos;
 using Tafaqqad.Api.Infrastructure;
@@ -69,14 +70,17 @@ public class ClientBookingsController : ClientApiController
 
     private readonly IAppEmailSender _email;
     private readonly IPaymentGateway _payments;
+    private readonly CommissionOptions _commission;
     private readonly IWebHostEnvironment _env;
     private readonly ILogger<ClientBookingsController> _logger;
 
     public ClientBookingsController(AppDbContext db, IAppEmailSender email,
-        IPaymentGateway payments, IWebHostEnvironment env, ILogger<ClientBookingsController> logger) : base(db)
+        IPaymentGateway payments, IOptions<CommissionOptions> commission, IWebHostEnvironment env,
+        ILogger<ClientBookingsController> logger) : base(db)
     {
         _email = email;
         _payments = payments;
+        _commission = commission.Value;
         _env = env;
         _logger = logger;
     }
@@ -765,6 +769,8 @@ public class ClientBookingsController : ClientApiController
             payment.Status = PaymentStatus.Paid;
             payment.PaidAt = now;
             payment.ProviderRef = result.Reference;
+            payment.CommissionPercent = _commission.Percent;   // CM1: fixed now, for this booking only
+            CommissionPolicy.Apply(payment);
             if (booking.Payment is null) Db.Payments.Add(payment);
 
             BookingWorkflow.Move(Db, booking, BookingStatus.Paid, clientId.Value, $"Paid {amount:0.##} JOD by {method}");

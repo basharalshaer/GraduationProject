@@ -29,6 +29,8 @@ if (!Uri.TryCreate(config["App:FrontendBaseUrl"], UriKind.Absolute, out _))
 var allowedOrigins = config.GetSection("Cors:Origins").Get<string[]>() ?? Array.Empty<string>();
 if (allowedOrigins.Length == 0)
     configProblems.Add("Cors:Origins is empty.");
+if (config.GetValue("Commission:Percent", 10m) is < 0m or > 100m)
+    configProblems.Add("Commission:Percent must be between 0 and 100.");
 
 if (configProblems.Count > 0)
     throw new InvalidOperationException(
@@ -88,6 +90,7 @@ builder.Services.AddHostedService<AiExplanationWorker>();
 builder.Services.Configure<BookingExpiryOptions>(builder.Configuration.GetSection("BookingExpiry"));
 builder.Services.AddScoped<BookingExpiryService>();
 builder.Services.AddHostedService<BookingExpiryWorker>();
+builder.Services.Configure<CommissionOptions>(builder.Configuration.GetSection("Commission"));   // CM1
 builder.Services.AddSingleton<IPaymentGateway, FakePaymentGateway>();   // swap for a real gateway later
 
 builder.Services.AddExceptionHandler<Tafaqqad.Api.Infrastructure.GlobalExceptionHandler>();
