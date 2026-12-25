@@ -940,6 +940,12 @@ namespace Tafaqqad.Api.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("nvarchar(30)");
 
+                    b.Property<int?>("RepairCostMax")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("RepairCostMin")
+                        .HasColumnType("int");
+
                     b.Property<Guid>("ReportId")
                         .HasColumnType("uniqueidentifier");
 
