@@ -50,8 +50,9 @@ public static class ReportViewQuery
 
         if (r is null) return null;
 
-        // All 5 sections in order, like the engineer's report (an unrated one has Rating = null)
-        var types = await db.SectionTypes.AsNoTracking().OrderBy(t => t.SortOrder).ToListAsync();
+        // Every section of this report in order, like the engineer's report (an unrated one has Rating = null)
+        var types = await ReportSectionTypes.ForReportAsync(db, r.Property.Type,
+            r.Sections.Select(s => s.SectionTypeId).ToList());
         var byType = r.Sections.ToDictionary(s => s.SectionTypeId);
         var itemTypes = await db.SectionItemTypes.AsNoTracking().OrderBy(i => i.SortOrder).ToListAsync();
         var items = await db.ReportItems.AsNoTracking()

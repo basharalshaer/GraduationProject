@@ -27,6 +27,7 @@ public class AdminAdsController : ControllerBase
     public async Task<IActionResult> SectionTypes()
     {
         var items = await _db.SectionTypes.AsNoTracking()
+            .Where(t => !t.ForLand)                  // L2: there is nothing to maintain on empty land
             .OrderBy(t => t.SortOrder)
             .Select(t => new AdSectionDto { Id = t.Id, Name = t.NameAr })
             .ToListAsync();

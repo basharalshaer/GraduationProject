@@ -163,7 +163,7 @@ public class AdminAdRequestsController : ControllerBase
             });
 
         var sections = await _db.SectionTypes.AsNoTracking()
-            .Where(t => sectionIds.Contains(t.Id))
+            .Where(t => sectionIds.Contains(t.Id) && !t.ForLand)   // L2: no ads on land sections
             .OrderBy(t => t.SortOrder)
             .Select(t => new { t.Id, t.NameAr })
             .ToListAsync();
