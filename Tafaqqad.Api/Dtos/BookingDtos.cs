@@ -38,7 +38,7 @@ public class BookingHistoryItemDto
 {
     public string? FromStatus { get; set; }        // null for the first entry
     public string ToStatus { get; set; } = string.Empty;
-    public string ChangedBy { get; set; } = string.Empty;   // role: Client, Office, Engineer, Admin
+    public string ChangedBy { get; set; } = string.Empty;   // role: Client, Office, Engineer, Admin, or System (task 2)
     public DateTime ChangedAt { get; set; }
     public string? Note { get; set; }
 }

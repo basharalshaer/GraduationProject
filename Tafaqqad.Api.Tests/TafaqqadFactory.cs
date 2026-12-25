@@ -43,6 +43,7 @@ public class TafaqqadFactory : WebApplicationFactory<Program>
         Set("Cors__Origins__0", "http://localhost:5173");
         Set("Seed__AdminEmail", AdminEmail);
         Set("Seed__AdminPassword", AdminPassword);
+        Set("BookingExpiry__Enabled", "false");   // task 2: the tests run the expiry themselves, never in the background
 
         // A fresh, migrated database. The app seeds the admin itself when it starts.
         var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(ConnectionString).Options;

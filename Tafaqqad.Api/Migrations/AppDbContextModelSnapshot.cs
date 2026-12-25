@@ -280,7 +280,7 @@ namespace Tafaqqad.Api.Migrations
                     b.Property<DateTime>("ChangedAt")
                         .HasColumnType("datetime2");
 
-                    b.Property<Guid>("ChangedByUserId")
+                    b.Property<Guid?>("ChangedByUserId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("FromStatus")
@@ -1197,8 +1197,7 @@ namespace Tafaqqad.Api.Migrations
                     b.HasOne("Tafaqqad.Api.Models.Entities.User", "ChangedByUser")
                         .WithMany()
                         .HasForeignKey("ChangedByUserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Booking");
 

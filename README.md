@@ -149,6 +149,9 @@ Email is not really sent during development. OTP codes, set-password links and r
 | `Jwt:Issuer` | `Tafaqqad.Api` | Token issuer |
 | `Jwt:Audience` | `Tafaqqad.Client` | Token audience |
 | `Jwt:ExpiresMinutes` | `120` | Login token lifetime |
+| `BookingExpiry:Enabled` | `true` | Closes unpaid bookings that nobody answered (`BookingExpiryWorker`). Off in the tests |
+| `BookingExpiry:ReplyHours` | `48` | How long the office or the client has to reply |
+| `BookingExpiry:CheckEveryMinutes` | `60` | How often it checks |
 | `App:FrontendBaseUrl` | `http://localhost:5173` | Used to build the links in emails (`/set-password?token=...`) |
 | `Cors:Origins` | `["http://localhost:5173", ...]` | Frontend addresses allowed to call the API |
 

@@ -398,7 +398,7 @@ public class ClientBookingsController : ClientApiController
                     : new { x.Review.Id, x.Review.Rating, x.Review.Comment, x.Review.ReviewerName, x.Review.CreatedAt },   // C2c
                 History = x.StatusHistory
                     .OrderBy(h => h.ChangedAt)
-                    .Select(h => new { h.FromStatus, h.ToStatus, Role = h.ChangedByUser.Role, h.ChangedAt, h.Note })
+                    .Select(h => new { h.FromStatus, h.ToStatus, Role = (UserRole?)h.ChangedByUser!.Role, h.ChangedAt, h.Note })
                     .ToList()
             })
             .FirstOrDefaultAsync();
@@ -435,7 +435,9 @@ public class ClientBookingsController : ClientApiController
                         RefundPolicy.ClientCancelPercent(b.ScheduledDate, JordanClock.Today))
                 }
                 : null,
-            CancelledBy = b.CancelledByRole?.ToString(),
+            CancelledBy = b.CancelledByRole?.ToString()
+                // Task 2: cancelled by nobody = the time to reply ran out
+                ?? (b.Status == BookingStatus.Cancelled && b.History.LastOrDefault() is { Role: null } ? "System" : null),
             CancellationReason = b.CancellationReason,
             CreatedAt = b.CreatedAt,
             Office = new ClientBookingOfficeDto
@@ -495,7 +497,7 @@ public class ClientBookingsController : ClientApiController
             {
                 FromStatus = h.FromStatus?.ToString(),
                 ToStatus = h.ToStatus.ToString(),
-                ChangedBy = h.Role.ToString(),
+                ChangedBy = h.Role?.ToString() ?? "System",
                 ChangedAt = h.ChangedAt,
                 Note = h.Note
             }).ToList()

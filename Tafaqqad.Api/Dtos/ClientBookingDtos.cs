@@ -106,7 +106,7 @@ public class ClientBookingDetailsDto
     public string? RejectionCode { get; set; }   // R1
     public bool CanRebook { get; set; }          // R1: rejected for a date reason and the office still takes bookings: show "choose another date"
     public RefundPreviewDto? RefundPreview { get; set; }   // PC1: what comes back if the client cancels now (paid bookings only)
-    public string? CancelledBy { get; set; }               // PC1: "Client" or "Office"
+    public string? CancelledBy { get; set; }               // PC1: "Client", "Office" or "System" (nobody replied in time)
     public string? CancellationReason { get; set; }
     public DateTime CreatedAt { get; set; }
 
