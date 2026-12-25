@@ -2,17 +2,37 @@
 
 namespace Tafaqqad.Api.Dtos;
 
-public class CreateBookingRequest
+/// The property is either a saved one (propertyId, P2) or a new one (propertyType + property), never both.
+public class CreateBookingRequest : IValidatableObject
 {
     [Required] public Guid? OfficeId { get; set; }
 
+    /// P2: one of the client's own properties (GET /api/client/properties). Its details are used as they were saved.
+    public Guid? PropertyId { get; set; }
+
     /// Apartment, Villa, Commercial or Land. The office must have a price per m2 for it (GET /api/offices/{id} → prices).
-    [Required] public string? PropertyType { get; set; }
+    public string? PropertyType { get; set; }
 
     /// "yyyy-MM-dd", e.g. "2026-11-30"
     [Required] public DateOnly? ScheduledDate { get; set; }
 
-    [Required] public BookingPropertyInput? Property { get; set; }
+    public BookingPropertyInput? Property { get; set; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (PropertyId is not null)
+        {
+            if (Property is not null || PropertyType is not null)
+                yield return new ValidationResult("Send propertyId, or propertyType and property, but not both.",
+                    new[] { nameof(PropertyId) });
+            yield break;
+        }
+
+        if (string.IsNullOrWhiteSpace(PropertyType))
+            yield return new ValidationResult("The PropertyType field is required.", new[] { nameof(PropertyType) });
+        if (Property is null)
+            yield return new ValidationResult("The Property field is required.", new[] { nameof(Property) });
+    }
 }
 
 public class BookingPropertyInput
