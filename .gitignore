@@ -362,3 +362,7 @@ MigrationBackup/
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
 Uploads/
+
+# Demo scripts: the shared database copy and each machine's frontend path
+demo-data/
+scripts/frontend-path.txt
