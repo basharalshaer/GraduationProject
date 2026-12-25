@@ -9,6 +9,7 @@ public class AppDbContext : DbContext
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
 
     public DbSet<User> Users => Set<User>();
+    public DbSet<LoginThrottle> LoginThrottles => Set<LoginThrottle>();
     public DbSet<AuthToken> AuthTokens => Set<AuthToken>();
     public DbSet<OfficeAccountRequest> OfficeAccountRequests => Set<OfficeAccountRequest>();
     public DbSet<RequestDocument> RequestDocuments => Set<RequestDocument>();
@@ -75,6 +76,14 @@ public class AppDbContext : DbContext
             e.Property(x => x.Nickname).HasMaxLength(50);
             e.Property(x => x.Bio).HasMaxLength(500);
             e.Property(x => x.AvatarUrl).HasMaxLength(300);
+        });
+
+        // Task 7: failed logins per email
+        b.Entity<LoginThrottle>(e =>
+        {
+            e.HasKey(x => x.EmailHash);
+            e.Property(x => x.EmailHash).HasMaxLength(64);
+            e.HasIndex(x => x.LastFailedAt);
         });
 
         // ---- Favourite offices (one row per client + office) ----

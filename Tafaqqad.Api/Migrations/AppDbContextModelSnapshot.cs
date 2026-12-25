@@ -438,6 +438,28 @@ namespace Tafaqqad.Api.Migrations
                     b.ToTable("InspectionReports");
                 });
 
+            modelBuilder.Entity("Tafaqqad.Api.Models.Entities.LoginThrottle", b =>
+                {
+                    b.Property<string>("EmailHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<int>("FailedCount")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("LastFailedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LockedUntil")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("EmailHash");
+
+                    b.HasIndex("LastFailedAt");
+
+                    b.ToTable("LoginThrottles");
+                });
+
             modelBuilder.Entity("Tafaqqad.Api.Models.Entities.MaintenanceAd", b =>
                 {
                     b.Property<Guid>("Id")

@@ -293,7 +293,7 @@ Base URL: `https://localhost:7281/api`. JSON uses camelCase. Enum values are sen
 | POST | `/register` | public | Client sign-up; emails an OTP |
 | POST | `/verify-otp` | public | `{ email, code }` activates and logs in the client |
 | POST | `/resend-otp` | public | Sends a new code (always 200) |
-| POST | `/login` | public | `{ email, password }` returns `{ token, user }` |
+| POST | `/login` | public | `{ email, password }` returns `{ token, user }`. 5 wrong passwords in a row lock the email for 15 minutes (429 `ACCOUNT_LOCKED`, `retryAfterSeconds`); resetting the password opens it |
 | GET | `/me` | logged in | The current user |
 | POST | `/set-password` | public (token) | Office or engineer activation |
 | POST | `/forgot-password` | public | Emails a 1-hour reset link (always 200) |
