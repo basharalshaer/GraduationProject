@@ -20,8 +20,10 @@ public enum SectionRating { Ok, NeedsMaintenance, Bad, NotApplicable }
 public enum ItemRating { Ok, NeedsMaintenance, Bad, NotApplicable }   // NotApplicable = "غير موجود"
 public enum PropertyType { Apartment, Villa, Commercial, Land }
 // R1: why an office rejected a booking. The client sees a fixed Arabic text for each (RejectionReasons).
-public enum RejectionReasonCode { DateUnavailable, ScheduleConflict, NoEngineerAvailable, Other }
+public enum RejectionReasonCode { DateUnavailable, ScheduleConflict, NoEngineerAvailable, Other, NoResponse }
 // PC2: why an office cancelled a booking after accepting it (fixed texts in OfficeCancelReasons)
 public enum OfficeCancelCode { EngineerUnavailable, OfficeEmergency, Other }
+// Task 5: the part of the day the client chose (hours and Arabic text in TimeSlots)
+public enum BookingTimeSlot { Morning, Afternoon }
 // AD1: a maintenance company asks to advertise on the report page. No InfoRequested: it is a short form.
 public enum AdRequestStatus { Pending, Approved, Rejected }

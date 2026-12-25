@@ -8,6 +8,7 @@ public class OfficeOrderListItemDto
     public bool IsExpired { get; set; }                       // unpaid and its day has passed (shown in "closed")
     public bool NeedsDecision { get; set; }                   // the office must accept or reject
     public DateOnly ScheduledDate { get; set; }
+    public string? TimeSlot { get; set; }                     // task 5: Morning, Afternoon, or null = any time
     public DateTime CreatedAt { get; set; }
     public decimal InitialPrice { get; set; }
     public decimal? FinalPrice { get; set; }
@@ -54,12 +55,13 @@ public class OfficeOrderDetailsDto
     public bool NeedsDecision { get; set; }
     public bool CanCancel { get; set; }                       // PC2: accepted, not started yet: show "cancel booking"
     public DateOnly ScheduledDate { get; set; }
+    public string? TimeSlot { get; set; }                     // task 5: Morning, Afternoon, or null = any time
     public DateTime CreatedAt { get; set; }
     public decimal InitialPrice { get; set; }
     public decimal? FinalPrice { get; set; }
     public string? PriceReason { get; set; }
     public string? RejectionReason { get; set; }
-    public string? CancelledBy { get; set; }                  // PC2: "Client" or "Office"
+    public string? CancelledBy { get; set; }                  // PC2: "Client", "Office" or "System" (nobody replied in time)
     public string? CancellationReason { get; set; }
 
     public OfficeOrderClientDto Client { get; set; } = new();

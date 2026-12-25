@@ -12,8 +12,8 @@ public class BookingStatusHistory
     public BookingStatus? FromStatus { get; set; }   // null for the very first entry
     public BookingStatus ToStatus { get; set; }
 
-    public Guid ChangedByUserId { get; set; }
-    public User ChangedByUser { get; set; } = null!;
+    public Guid? ChangedByUserId { get; set; }       // null = the system (task 2: nobody replied in time)
+    public User? ChangedByUser { get; set; }
 
     public DateTime ChangedAt { get; set; } = DateTime.UtcNow;
     public string? Note { get; set; }

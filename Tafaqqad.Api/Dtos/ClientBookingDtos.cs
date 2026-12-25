@@ -2,17 +2,40 @@
 
 namespace Tafaqqad.Api.Dtos;
 
-public class CreateBookingRequest
+/// The property is either a saved one (propertyId, P2) or a new one (propertyType + property), never both.
+public class CreateBookingRequest : IValidatableObject
 {
     [Required] public Guid? OfficeId { get; set; }
 
+    /// P2: one of the client's own properties (GET /api/client/properties). Its details are used as they were saved.
+    public Guid? PropertyId { get; set; }
+
     /// Apartment, Villa, Commercial or Land. The office must have a price per m2 for it (GET /api/offices/{id} → prices).
-    [Required] public string? PropertyType { get; set; }
+    public string? PropertyType { get; set; }
 
     /// "yyyy-MM-dd", e.g. "2026-11-30"
     [Required] public DateOnly? ScheduledDate { get; set; }
 
-    [Required] public BookingPropertyInput? Property { get; set; }
+    /// Task 5: Morning (9-13) or Afternoon (13-17). Optional for now: null means any time.
+    public string? TimeSlot { get; set; }
+
+    public BookingPropertyInput? Property { get; set; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (PropertyId is not null)
+        {
+            if (Property is not null || PropertyType is not null)
+                yield return new ValidationResult("Send propertyId, or propertyType and property, but not both.",
+                    new[] { nameof(PropertyId) });
+            yield break;
+        }
+
+        if (string.IsNullOrWhiteSpace(PropertyType))
+            yield return new ValidationResult("The PropertyType field is required.", new[] { nameof(PropertyType) });
+        if (Property is null)
+            yield return new ValidationResult("The Property field is required.", new[] { nameof(Property) });
+    }
 }
 
 public class BookingPropertyInput
@@ -41,6 +64,7 @@ public class CreateBookingResponse
     public Guid Id { get; set; }
     public string Status { get; set; } = string.Empty;
     public DateOnly ScheduledDate { get; set; }
+    public string? TimeSlot { get; set; }                     // task 5: Morning, Afternoon, or null = any time
     public decimal InitialPrice { get; set; }           // PricePerM2 x AreaM2, rounded to 2 decimals
     public decimal PricePerM2 { get; set; }
     public decimal AreaM2 { get; set; }
@@ -57,6 +81,7 @@ public class ClientBookingListItemDto
     public string Tab { get; set; } = string.Empty;      // awaiting-office, awaiting-me, in-progress, completed, closed
     public bool IsExpired { get; set; }                  // unpaid and its day has passed (shown in "closed")
     public DateOnly ScheduledDate { get; set; }
+    public string? TimeSlot { get; set; }                     // task 5: Morning, Afternoon, or null = any time
     public decimal InitialPrice { get; set; }
     public decimal? FinalPrice { get; set; }
     public DateTime CreatedAt { get; set; }
@@ -99,6 +124,7 @@ public class ClientBookingDetailsDto
     public bool CanPay { get; set; }            // PriceApproved: show "pay"
     public bool CanReview { get; set; }         // C2c: Completed and not reviewed yet: show "rate the office"
     public DateOnly ScheduledDate { get; set; }
+    public string? TimeSlot { get; set; }                     // task 5: Morning, Afternoon, or null = any time
     public decimal InitialPrice { get; set; }
     public decimal? FinalPrice { get; set; }
     public string? PriceReason { get; set; }
@@ -106,7 +132,7 @@ public class ClientBookingDetailsDto
     public string? RejectionCode { get; set; }   // R1
     public bool CanRebook { get; set; }          // R1: rejected for a date reason and the office still takes bookings: show "choose another date"
     public RefundPreviewDto? RefundPreview { get; set; }   // PC1: what comes back if the client cancels now (paid bookings only)
-    public string? CancelledBy { get; set; }               // PC1: "Client" or "Office"
+    public string? CancelledBy { get; set; }               // PC1: "Client", "Office" or "System" (nobody replied in time)
     public string? CancellationReason { get; set; }
     public DateTime CreatedAt { get; set; }
 

@@ -126,7 +126,7 @@ public class OfficeOrdersController : OfficeApiController
         // Active work: nearest day first. History (completed, closed, all): newest first.
         var nearestFirst = tabKey is "new" or "awaiting-client" or "upcoming" or "in-progress";
         filtered = nearestFirst
-            ? filtered.OrderBy(b => b.ScheduledDate).ThenBy(b => b.CreatedAt)
+            ? filtered.OrderBy(b => b.ScheduledDate).ThenBy(b => b.TimeSlot == BookingTimeSlot.Afternoon).ThenBy(b => b.CreatedAt)
             : filtered.OrderByDescending(b => b.ScheduledDate).ThenByDescending(b => b.CreatedAt);
 
         var total = await filtered.CountAsync();
@@ -139,6 +139,7 @@ public class OfficeOrdersController : OfficeApiController
                 b.Id,
                 b.Status,
                 b.ScheduledDate,
+                b.TimeSlot,
                 b.CreatedAt,
                 b.InitialPrice,
                 b.FinalPrice,
@@ -164,6 +165,7 @@ public class OfficeOrdersController : OfficeApiController
                 IsExpired = IsExpired(r.Status, r.ScheduledDate, today),
                 NeedsDecision = DecisionStatuses.Contains(r.Status) && r.ScheduledDate >= today,
                 ScheduledDate = r.ScheduledDate,
+                TimeSlot = r.TimeSlot?.ToString(),
                 CreatedAt = r.CreatedAt,
                 InitialPrice = r.InitialPrice,
                 FinalPrice = r.FinalPrice,
@@ -191,6 +193,7 @@ public class OfficeOrdersController : OfficeApiController
                 x.Id,
                 x.Status,
                 x.ScheduledDate,
+                x.TimeSlot,
                 x.CreatedAt,
                 x.InitialPrice,
                 x.FinalPrice,
@@ -217,7 +220,7 @@ public class OfficeOrdersController : OfficeApiController
                 },
                 History = x.StatusHistory
                     .OrderBy(h => h.ChangedAt)
-                    .Select(h => new { h.FromStatus, h.ToStatus, Role = h.ChangedByUser.Role, h.ChangedAt, h.Note })
+                    .Select(h => new { h.FromStatus, h.ToStatus, Role = (UserRole?)h.ChangedByUser!.Role, h.ChangedAt, h.Note })
                     .ToList()
             })
             .FirstOrDefaultAsync();
@@ -236,12 +239,15 @@ public class OfficeOrdersController : OfficeApiController
             NeedsDecision = DecisionStatuses.Contains(b.Status) && !expired,
             CanCancel = OfficeCancellable.Contains(b.Status) && !expired,
             ScheduledDate = b.ScheduledDate,
+            TimeSlot = b.TimeSlot?.ToString(),
             CreatedAt = b.CreatedAt,
             InitialPrice = b.InitialPrice,
             FinalPrice = b.FinalPrice,
             PriceReason = b.PriceReason,
             RejectionReason = b.RejectionReason,
-            CancelledBy = b.CancelledByRole?.ToString(),
+            CancelledBy = b.CancelledByRole?.ToString()
+                // Task 2: cancelled by nobody = the time to reply ran out
+                ?? (b.Status == BookingStatus.Cancelled && b.History.LastOrDefault() is { Role: null } ? "System" : null),
             CancellationReason = b.CancellationReason,
             Client = new OfficeOrderClientDto { FullName = b.Client.FullName, Phone = b.Client.Phone },
             Property = BookingPropertyDto.From(b.Property),
@@ -271,7 +277,7 @@ public class OfficeOrdersController : OfficeApiController
             {
                 FromStatus = h.FromStatus?.ToString(),
                 ToStatus = h.ToStatus.ToString(),
-                ChangedBy = h.Role.ToString(),
+                ChangedBy = h.Role?.ToString() ?? "System",
                 ChangedAt = h.ChangedAt,
                 Note = h.Note
             }).ToList()
@@ -438,7 +444,7 @@ public class OfficeOrdersController : OfficeApiController
         {
             await _email.SendAsync(booking.Client.Email, "تم قبول طلب الفحص - تفقّد",
                 $"مرحباً {booking.Client.FullName}،{Environment.NewLine}" +
-                $"وافق {office.Name} على طلب الفحص بتاريخ {booking.ScheduledDate:yyyy-MM-dd}.{Environment.NewLine}" +
+                $"وافق {office.Name} على طلب الفحص بتاريخ {TimeSlots.When(booking)}.{Environment.NewLine}" +
                 $"المهندس: {engineer.User.FullName}{Environment.NewLine}" +
                 $"السعر النهائي: {finalPrice:0.##} دينار" +
                 (priceReason is null ? "" : $"{Environment.NewLine}سبب تعديل السعر: {priceReason}") +
@@ -482,7 +488,8 @@ public class OfficeOrdersController : OfficeApiController
             return StatusCode(StatusCodes.Status403Forbidden, new { message = "This office is suspended. Please contact support." });
 
         // R1: the office picks a reason; the client sees its fixed text
-        if (!Enum.TryParse<RejectionReasonCode>(req.Code, ignoreCase: true, out var code) || !Enum.IsDefined(code))
+        if (!Enum.TryParse<RejectionReasonCode>(req.Code, ignoreCase: true, out var code)
+            || RejectionReasons.All.All(r => r.Code != code))      // NoResponse is only for the system
             return BadRequest(new { message = "Choose one of the rejection reasons.", code = "INVALID_REJECTION_CODE" });
         var reason = RejectionReasons.Find(code)!.TextAr;
 

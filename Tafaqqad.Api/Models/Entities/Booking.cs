@@ -20,6 +20,7 @@ public class Booking
     public Engineer? Engineer { get; set; }
 
     public DateOnly ScheduledDate { get; set; }
+    public BookingTimeSlot? TimeSlot { get; set; }   // task 5: null = any time (bookings made before it)
     public BookingStatus Status { get; set; } = BookingStatus.Requested;
 
     public decimal InitialPrice { get; set; }

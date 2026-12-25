@@ -137,6 +137,18 @@ Email is not really sent during development. OTP codes, set-password links and r
 - **F5:** the Visual Studio **Output** window (show output from: *Tafaqqad.Api*).
 - **Ctrl+F5:** the console window that opens with the app.
 
+### 8. Start everything with one click (demo)
+
+| File | What it does |
+|---|---|
+| `start-demo.cmd` | Updates the database, starts the API and the website, and opens the browser. Booking expiry is off |
+| `backup-demo.cmd` | Saves your database and uploaded files into `demo-data/tafaqqad-demo.zip` |
+| `restore-demo.cmd` | Replaces your database with that zip. It first keeps a copy of your data in `demo-data` |
+
+To give the whole team the same data: one person runs `backup-demo.cmd` and shares the zip (USB or Drive, **never Git**: it holds accounts). The others put it in their own `demo-data` folder and run `restore-demo.cmd`.
+
+It works **without internet** once `start-demo.cmd` has run one time on that machine. Only these need internet: the map background, the Google font, and a new AI explanation of a report.
+
 ---
 
 ## Configuration
@@ -149,6 +161,9 @@ Email is not really sent during development. OTP codes, set-password links and r
 | `Jwt:Issuer` | `Tafaqqad.Api` | Token issuer |
 | `Jwt:Audience` | `Tafaqqad.Client` | Token audience |
 | `Jwt:ExpiresMinutes` | `120` | Login token lifetime |
+| `BookingExpiry:Enabled` | `true` | Closes unpaid bookings that nobody answered (`BookingExpiryWorker`). Off in the tests |
+| `BookingExpiry:ReplyHours` | `48` | How long the office or the client has to reply |
+| `BookingExpiry:CheckEveryMinutes` | `60` | How often it checks |
 | `App:FrontendBaseUrl` | `http://localhost:5173` | Used to build the links in emails (`/set-password?token=...`) |
 | `Cors:Origins` | `["http://localhost:5173", ...]` | Frontend addresses allowed to call the API |
 
@@ -290,7 +305,7 @@ Base URL: `https://localhost:7281/api`. JSON uses camelCase. Enum values are sen
 | POST | `/register` | public | Client sign-up; emails an OTP |
 | POST | `/verify-otp` | public | `{ email, code }` activates and logs in the client |
 | POST | `/resend-otp` | public | Sends a new code (always 200) |
-| POST | `/login` | public | `{ email, password }` returns `{ token, user }` |
+| POST | `/login` | public | `{ email, password }` returns `{ token, user }`. 5 wrong passwords in a row lock the email for 15 minutes (429 `ACCOUNT_LOCKED`, `retryAfterSeconds`); resetting the password opens it |
 | GET | `/me` | logged in | The current user |
 | POST | `/set-password` | public (token) | Office or engineer activation |
 | POST | `/forgot-password` | public | Emails a 1-hour reset link (always 200) |
@@ -373,6 +388,7 @@ Body:
   "officeId": "…",
   "propertyType": "Apartment",
   "scheduledDate": "2026-11-30",
+  "timeSlot": "Morning",
   "property": {
     "areaM2": 120, "floor": 2, "bedrooms": 3, "bathrooms": 2, "buildingAge": 5,
     "hasElevator": true, "hasParking": false,
@@ -389,7 +405,7 @@ Body:
 - A client can have at most **5 open (unpaid) requests**, and only one per office per day.
 - An office takes at most its daily capacity per day. A database lock per office and day stops two clients from taking the last place.
 
-**201** returns `{ id, status, scheduledDate, initialPrice, pricePerM2, areaM2, officeName, propertyType, emailSent, message }`. An office that isn't Active gives **404**.
+**201** returns `{ id, status, scheduledDate, timeSlot, initialPrice, pricePerM2, areaM2, officeName, propertyType, emailSent, message }`. An office that isn't Active gives **404**.
 
 | Status | `code` | Meaning |
 |---|---|---|
@@ -400,6 +416,8 @@ Body:
 | 400 | `DATE_TOO_SOON` | Today or earlier |
 | 400 | `DATE_TOO_FAR` | More than 60 days ahead |
 | 400 | `OFFICE_CLOSED` | The office is closed on that weekday |
+| 400 | `INVALID_TIME_SLOT` | `timeSlot` is not `Morning` (9-13) or `Afternoon` (13-17). It is optional: null means any time |
+| 400 | `SLOT_CLOSED` | The office is closed in that part of the day |
 | 403 | `ACCOUNT_NOT_ACTIVE` | The client account isn't active |
 | 409 | `TOO_MANY_OPEN_BOOKINGS` | Already 5 open requests |
 | 409 | `DUPLICATE_BOOKING` | Already an open request with this office on that day |

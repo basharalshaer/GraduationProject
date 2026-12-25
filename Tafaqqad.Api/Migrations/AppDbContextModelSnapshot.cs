@@ -255,6 +255,10 @@ namespace Tafaqqad.Api.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("nvarchar(30)");
 
+                    b.Property<string>("TimeSlot")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ClientId");
@@ -280,7 +284,7 @@ namespace Tafaqqad.Api.Migrations
                     b.Property<DateTime>("ChangedAt")
                         .HasColumnType("datetime2");
 
-                    b.Property<Guid>("ChangedByUserId")
+                    b.Property<Guid?>("ChangedByUserId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("FromStatus")
@@ -444,6 +448,28 @@ namespace Tafaqqad.Api.Migrations
                         .HasFilter("[VerifyToken] IS NOT NULL");
 
                     b.ToTable("InspectionReports");
+                });
+
+            modelBuilder.Entity("Tafaqqad.Api.Models.Entities.LoginThrottle", b =>
+                {
+                    b.Property<string>("EmailHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<int>("FailedCount")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("LastFailedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LockedUntil")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("EmailHash");
+
+                    b.HasIndex("LastFailedAt");
+
+                    b.ToTable("LoginThrottles");
                 });
 
             modelBuilder.Entity("Tafaqqad.Api.Models.Entities.MaintenanceAd", b =>
@@ -1208,8 +1234,7 @@ namespace Tafaqqad.Api.Migrations
                     b.HasOne("Tafaqqad.Api.Models.Entities.User", "ChangedByUser")
                         .WithMany()
                         .HasForeignKey("ChangedByUserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Booking");
 

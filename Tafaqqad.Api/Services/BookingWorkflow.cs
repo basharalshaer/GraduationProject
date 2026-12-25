@@ -25,8 +25,9 @@ public static class BookingWorkflow
     public static bool CanMove(BookingStatus from, BookingStatus to) => Allowed[from].Contains(to);
 
     /// Changes the status and adds the history row (does NOT save - the caller saves once).
+    /// actorUserId is null when the system makes the change (BookingExpiryService).
     /// Throws if the change is illegal: callers check first, so this only fires on a programming error.
-    public static void Move(AppDbContext db, Booking booking, BookingStatus to, Guid actorUserId, string? note = null)
+    public static void Move(AppDbContext db, Booking booking, BookingStatus to, Guid? actorUserId, string? note = null)
     {
         if (!CanMove(booking.Status, to))
             throw new InvalidOperationException($"Illegal booking status change: {booking.Status} -> {to}.");
