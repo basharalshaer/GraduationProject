@@ -425,6 +425,10 @@ namespace Tafaqqad.Api.Migrations
                     b.Property<string>("Summary")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("VerifyToken")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("BookingId")
@@ -434,6 +438,10 @@ namespace Tafaqqad.Api.Migrations
 
                     b.HasIndex("ReportNo")
                         .IsUnique();
+
+                    b.HasIndex("VerifyToken")
+                        .IsUnique()
+                        .HasFilter("[VerifyToken] IS NOT NULL");
 
                     b.ToTable("InspectionReports");
                 });

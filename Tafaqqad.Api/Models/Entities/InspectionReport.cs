@@ -22,6 +22,10 @@ public class InspectionReport
     // so changing or deleting the office seal later never changes an issued report.
     public string? SealUrl { get; set; }
 
+    // V1: the random code inside the QR on the PDF (/verify/{token}). Made when the report is issued.
+    // Not the report number: RPT-2026-0002 is easy to guess. Empty for drafts and for reports issued before V1.
+    public string? VerifyToken { get; set; }
+
     // E1: the AI explanation of the engineer's findings (made in the background after the report is issued)
     public AiExplanationStatus AiStatus { get; set; } = AiExplanationStatus.None;
     public string? AiExplanationJson { get; set; }   // AiExplanationDto as JSON; only read when AiStatus is Ready

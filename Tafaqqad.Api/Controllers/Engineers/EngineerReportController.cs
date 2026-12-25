@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.RateLimiting;
+﻿using System.Security.Cryptography;
+using Microsoft.AspNetCore.RateLimiting;
 using Tafaqqad.Api.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -464,6 +465,7 @@ public class EngineerReportController : EngineerApiController
             .Select(s => (types.First(t => t.Id == s.SectionTypeId).Weight, s.Rating)));
         report.Status = ReportStatus.Issued;
         report.IssuedAt = now;
+        report.VerifyToken = RandomNumberGenerator.GetHexString(32, lowercase: true);   // V1: 128 random bits for the QR
         if (_explainer.IsEnabled) report.AiStatus = AiExplanationStatus.Pending;   // E1: explained in the background
 
         // 3) Complete the booking (history row included)

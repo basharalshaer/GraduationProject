@@ -1,4 +1,5 @@
 ﻿using System.Globalization;
+using QRCoder;
 using QuestPDF.Drawing;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
@@ -19,7 +20,8 @@ public static class ReportPdfBuilder
     private static readonly object ReadyLock = new();
     private static bool _ready;
 
-    public static byte[] Build(ReportViewDto r, IReadOnlyDictionary<Guid, string> photoPaths, string? sealPath = null)
+    public static byte[] Build(ReportViewDto r, IReadOnlyDictionary<Guid, string> photoPaths,
+        string? sealPath = null, string? verifyUrl = null)
     {
         EnsureReady();
 
@@ -45,7 +47,7 @@ public static class ReportPdfBuilder
                 {
                     col.Spacing(12);
 
-                    col.Item().Element(c => InfoBlock(c, r, sealPath));
+                    col.Item().Element(c => InfoBlock(c, r, sealPath, verifyUrl));
                     col.Item().Element(c => ScoreBlock(c, r));
 
                     if (!string.IsNullOrWhiteSpace(r.Summary))
@@ -82,7 +84,7 @@ public static class ReportPdfBuilder
 
     // ---------- blocks ----------
 
-    private static void InfoBlock(IContainer c, ReportViewDto r, string? sealPath)
+    private static void InfoBlock(IContainer c, ReportViewDto r, string? sealPath, string? verifyUrl)
     {
         c.Border(1).BorderColor(LineColor).Padding(10).Row(row =>
         {
@@ -91,6 +93,8 @@ public static class ReportPdfBuilder
                 col.Spacing(4);
                 Line(col, "المكتب", r.OfficeName);
                 Line(col, "المهندس", $"{r.EngineerName} ({r.EngineerSpecialty})");
+                if (!string.IsNullOrWhiteSpace(r.EngineerSyndicateNo))
+                    Line(col, "رقم النقابة", r.EngineerSyndicateNo);
                 Line(col, "تاريخ الفحص", r.InspectionDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
                 if (r.IssuedAt is DateTime issued)
                     Line(col, "تاريخ إصدار التقرير", JordanDay(issued).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
@@ -107,7 +111,25 @@ public static class ReportPdfBuilder
                     s.Item().AlignCenter().Text("ختم المكتب").FontSize(8).FontColor(Muted);
                 });
             }
+
+            // V3: scan it (or click it on a screen) to confirm the report on the website
+            if (verifyUrl is not null)
+            {
+                row.ConstantItem(100).PaddingRight(8).AlignMiddle().Column(q =>
+                {
+                    q.Item().Height(90).AlignCenter().Hyperlink(verifyUrl).Image(QrPng(verifyUrl)).FitArea();
+                    q.Item().AlignCenter().Text("امسح للتحقق من التقرير").FontSize(8).FontColor(Muted);
+                });
+            }
         });
+    }
+
+    // A PNG made in memory. Level M still scans when about 15% of the code is dirty or badly printed.
+    private static byte[] QrPng(string text)
+    {
+        using var data = QRCodeGenerator.GenerateQrCode(text, QRCodeGenerator.ECCLevel.M);
+        using var qr = new PngByteQRCode(data);
+        return qr.GetGraphic(10);
     }
 
     private static void ScoreBlock(IContainer c, ReportViewDto r)
