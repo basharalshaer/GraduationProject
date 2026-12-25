@@ -21,6 +21,10 @@ public class ReportViewDto
     public BookingPropertyDto Property { get; set; } = new();
     public List<ReportSectionDto> Sections { get; set; } = new();
 
+    /// L3: a land report. Show NeedsMaintenance as «يحتاج معالجة», and Notice (null for buildings) near the score.
+    public bool IsLand { get; set; }
+    public string? Notice { get; set; }
+
     /// E1: None, Pending, Ready or Failed. The explanation is only sent when it is Ready.
     public string AiStatus { get; set; } = "None";
     public AiExplanationDto? AiExplanation { get; set; }

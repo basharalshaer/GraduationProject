@@ -102,7 +102,7 @@ public class EngineerReportController : EngineerApiController
             return Conflict(new { message = $"The inspection is {booking.Status}.", code = "NOT_IN_PROGRESS" });
 
         // 1) Validate everything before changing anything
-        var types = await Db.SectionTypes.AsNoTracking().ToDictionaryAsync(t => t.Id);
+        var types = (await SectionTypesOfAsync(report)).ToDictionary(t => t.Id);
         var withItems = await Db.ReportItems
             .Where(i => i.ReportSection.ReportId == report.Id)
             .Select(i => i.ReportSection.SectionTypeId)
@@ -176,7 +176,7 @@ public class EngineerReportController : EngineerApiController
         var (report, error) = await FindDraftAsync(bookingId);
         if (error is not null) return error;
 
-        if (!await Db.SectionTypes.AnyAsync(t => t.Id == sectionTypeId))
+        if ((await SectionTypesOfAsync(report!)).All(t => t.Id != sectionTypeId))
             return BadRequest(new { message = $"Unknown section '{sectionTypeId}'.", code = "UNKNOWN_SECTION" });
 
         ItemRating? rating = null;
@@ -432,7 +432,7 @@ public class EngineerReportController : EngineerApiController
             return Conflict(new { message = $"The inspection is {booking.Status}.", code = "NOT_IN_PROGRESS" });
 
         // 1) Is it complete? (same rule as the live report in BuildDtoAsync)
-        var types = await Db.SectionTypes.AsNoTracking().OrderBy(t => t.SortOrder).ToListAsync();
+        var types = await SectionTypesOfAsync(report);
         var itemTypes = await Db.SectionItemTypes.AsNoTracking().OrderBy(i => i.SortOrder).ToListAsync();
         var items = await Db.ReportItems.AsNoTracking()
             .Where(i => i.ReportSection.ReportId == report.Id)
@@ -626,6 +626,17 @@ public class EngineerReportController : EngineerApiController
         return q.FirstOrDefaultAsync(r => r.BookingId == bookingId);
     }
 
+    /// L2: the sections this report has (land or building).
+    private async Task<List<SectionType>> SectionTypesOfAsync(InspectionReport report)
+    {
+        var propertyType = await Db.Bookings.AsNoTracking()
+            .Where(b => b.Id == report.BookingId)
+            .Select(b => b.Property.Type)
+            .FirstAsync();
+        return await ReportSectionTypes.ForReportAsync(Db, propertyType,
+            report.Sections.Select(s => s.SectionTypeId).ToList());
+    }
+
     /// RPT-YYYY-NNNN with a unique index + retry (same approach as REQ-YYYY-NNNN).
     private async Task<InspectionReport> CreateDraftAsync(Guid bookingId, Guid engineerId)
     {
@@ -661,7 +672,7 @@ public class EngineerReportController : EngineerApiController
 
     private async Task<EngineerReportDto> BuildDtoAsync(InspectionReport report)
     {
-        var types = await Db.SectionTypes.AsNoTracking().OrderBy(t => t.SortOrder).ToListAsync();
+        var types = await SectionTypesOfAsync(report);
         var itemTypes = await Db.SectionItemTypes.AsNoTracking().OrderBy(i => i.SortOrder).ToListAsync();
         var savedItems = await Db.ReportItems.AsNoTracking()
             .Where(i => i.ReportSection.ReportId == report.Id)
@@ -686,6 +697,7 @@ public class EngineerReportController : EngineerApiController
             Score = report.Status == ReportStatus.Issued ? report.OverallScore : ReportScoring.Calculate(rated),
             IsComplete = missing.Count == 0,
             Missing = missing,
+            IsLand = types.Any(t => t.ForLand),
             Sections = types.Select(t =>
             {
                 byType.TryGetValue(t.Id, out var s);

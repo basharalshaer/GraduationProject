@@ -251,6 +251,9 @@ public static class ReportPrompt
           and do not list the sound ones one by one. "The notes" below means the section's and its items' notes.
         - When a section has no notes, say only that the engineer rated it and wrote no remarks. Do not add
           claims such as "ready for use" or "no problems at all" that the engineer did not write.
+        - When the property type is Land, the engineer only looked at the site: no soil test was made. Never say or
+          suggest that the land is suitable or safe for building. Write "needs treatment" (يحتاج معالجة) instead of
+          maintenance, and say in the overview that a soil investigation report is needed before building.
         - "overview" is 3 to 5 sentences about the overall condition, consistent with the overall score.
         - "priorities" lists only the sections that need action, most urgent first, each with a short
           "reason". It is empty when every section is Ok or NotApplicable.

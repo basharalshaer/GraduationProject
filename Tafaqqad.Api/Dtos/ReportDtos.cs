@@ -46,6 +46,7 @@ public class EngineerReportDto
     public int? Score { get; set; }                      // live score of the rated sections
     public bool IsComplete { get; set; }                 // nothing is missing, so it can be issued
     public List<string> Missing { get; set; } = new();   // see EngineerReportController: FindMissing
+    public bool IsLand { get; set; }                     // L3: show NeedsMaintenance as «يحتاج معالجة»
     public List<ReportSectionDto> Sections { get; set; } = new();
 }
 
