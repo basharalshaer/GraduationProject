@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Tafaqqad.Api.Data;
 using Tafaqqad.Api.Dtos;
+using Tafaqqad.Api.Infrastructure;
 using Tafaqqad.Api.Models.Entities;
 using Tafaqqad.Api.Models.Enums;
 using Tafaqqad.Api.Services;
@@ -21,10 +22,15 @@ public class AuthController : ControllerBase
     private readonly IOtpService _otp;
     private readonly IAppEmailSender _email;
     private readonly IConfiguration _config;
+    private readonly LoginGuard _guard;
     private readonly PasswordHasher<User> _hasher = new();
 
+    // Task 7: checked when the email has no account, so the answer takes the same time as for a real one
+    private static readonly string DummyHash =
+        new PasswordHasher<User>().HashPassword(new User(), Guid.NewGuid().ToString());
+
     public AuthController(AppDbContext db, IJwtTokenService jwt, IAuthTokenService tokens,
-                          IOtpService otp, IAppEmailSender email, IConfiguration config)
+                          IOtpService otp, IAppEmailSender email, IConfiguration config, LoginGuard guard)
     {
         _db = db;
         _jwt = jwt;
@@ -32,6 +38,7 @@ public class AuthController : ControllerBase
         _otp = otp;
         _email = email;
         _config = config;
+        _guard = guard;
     }
 
     private string Link(string path, string token) =>
@@ -141,27 +148,60 @@ public class AuthController : ControllerBase
         return Ok(new { message = "If the account is waiting for verification, a new code was sent." });
     }
 
-    // POST api/auth/login  (all roles)
+    // Task 7: 429 with retryAfterSeconds, the same shape as the rate limiter, so the login page already shows it
+    private IActionResult Locked(int seconds)
+    {
+        Response.Headers.RetryAfter = seconds.ToString();
+        return StatusCode(StatusCodes.Status429TooManyRequests, new
+        {
+            message = "Too many wrong passwords. Try again later, or reset your password.",
+            code = "ACCOUNT_LOCKED",
+            retryAfterSeconds = seconds
+        });
+    }
+
+    /// <summary>Logs in with email and password (all roles).</summary>
+    /// <remarks>
+    /// 5 wrong passwords in a row lock the email for 15 minutes: 429 ACCOUNT_LOCKED with retryAfterSeconds.
+    /// An email with no account gets exactly the same answers.
+    /// </remarks>
     [HttpPost("login")]
     [EnableRateLimiting("login")]
     public async Task<IActionResult> Login(LoginRequest req)
     {
         var email = req.Email.Trim().ToLowerInvariant();
+        var key = LoginGuard.KeyFor(email);
+
+        // One login at a time per email: a burst of parallel guesses can't get past the limit
+        await using var tx = await _db.Database.BeginTransactionAsync();
+        if (!await SqlLocks.TryAcquireAsync(_db, $"login:{key}")) return Locked(seconds: 10);
+
+        // While it is locked even the right password is refused, or an attacker could go on guessing
+        if (await _guard.LockedForAsync(key) is int wait) return Locked(wait);
+
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == email);
 
-        // same answer for "no such user" and "wrong password"
-        if (user is null || string.IsNullOrEmpty(user.PasswordHash))
-            return Unauthorized(new { message = "Invalid email or password." });
+        // same answer, and the same work, for "no such user" and "wrong password"
+        var hasPassword = user is not null && !string.IsNullOrEmpty(user.PasswordHash);
+        var result = _hasher.VerifyHashedPassword(user ?? new User(), hasPassword ? user!.PasswordHash! : DummyHash, req.Password);
 
-        var result = _hasher.VerifyHashedPassword(user, user.PasswordHash, req.Password);
-        if (result == PasswordVerificationResult.Failed)
-            return Unauthorized(new { message = "Invalid email or password." });
+        if (user is null || !hasPassword || result == PasswordVerificationResult.Failed)
+        {
+            var lockedFor = await _guard.RecordFailureAsync(key);
+            await tx.CommitAsync();
+            return lockedFor is int seconds
+                ? Locked(seconds)
+                : Unauthorized(new { message = "Invalid email or password." });
+        }
 
         if (result == PasswordVerificationResult.SuccessRehashNeeded)
         {
             user.PasswordHash = _hasher.HashPassword(user, req.Password);
             await _db.SaveChangesAsync();
         }
+
+        await _guard.ClearAsync(email);
+        await tx.CommitAsync();
 
         if (user.Status == UserStatus.Suspended)
             return StatusCode(StatusCodes.Status403Forbidden,
@@ -217,6 +257,7 @@ public class AuthController : ControllerBase
         user.EmailVerifiedAt ??= DateTime.UtcNow;
         t.UsedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync();
+        await _guard.ClearAsync(user.Email);
 
         // An engineer finishing activation can complete their office
         if (user.Role == UserRole.Engineer)
@@ -260,6 +301,7 @@ public class AuthController : ControllerBase
         t.User.PasswordHash = _hasher.HashPassword(t.User, req.Password);
         t.UsedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync();
+        await _guard.ClearAsync(t.User.Email);         // the owner proved who they are: open the lock
 
         return Ok(new { message = "Password changed. You can log in now." });
     }
