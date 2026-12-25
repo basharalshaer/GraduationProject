@@ -137,6 +137,18 @@ Email is not really sent during development. OTP codes, set-password links and r
 - **F5:** the Visual Studio **Output** window (show output from: *Tafaqqad.Api*).
 - **Ctrl+F5:** the console window that opens with the app.
 
+### 8. Start everything with one click (demo)
+
+| File | What it does |
+|---|---|
+| `start-demo.cmd` | Updates the database, starts the API and the website, and opens the browser. Booking expiry is off |
+| `backup-demo.cmd` | Saves your database and uploaded files into `demo-data/tafaqqad-demo.zip` |
+| `restore-demo.cmd` | Replaces your database with that zip. It first keeps a copy of your data in `demo-data` |
+
+To give the whole team the same data: one person runs `backup-demo.cmd` and shares the zip (USB or Drive, **never Git**: it holds accounts). The others put it in their own `demo-data` folder and run `restore-demo.cmd`.
+
+It works **without internet** once `start-demo.cmd` has run one time on that machine. Only these need internet: the map background, the Google font, and a new AI explanation of a report.
+
 ---
 
 ## Configuration

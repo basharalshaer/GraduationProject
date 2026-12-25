@@ -250,6 +250,10 @@ app.Use(async (context, next) =>
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+    // Only start-demo.cmd turns this on, so a machine without Visual Studio's console gets the tables too
+    if (app.Configuration.GetValue<bool>("Database:MigrateOnStart")) await db.Database.MigrateAsync();
+
     await DbSeeder.SeedAsync(db, app.Configuration);
 }
 
