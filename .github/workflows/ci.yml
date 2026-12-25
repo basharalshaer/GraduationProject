@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+  workflow_dispatch:        # a "Run workflow" button in the Actions tab
+
+permissions:
+  contents: read
+
+# A new push to the same branch cancels the run that is still going
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      sql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          # Not a secret: this SQL Server lives only for this run and nobody outside can reach it
+          MSSQL_SA_PASSWORD: CiTestOnly_2026
+        ports:
+          - 1433:1433
+        # The steps below wait until SQL Server answers
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P CiTestOnly_2026 -C -b -Q 'SELECT 1'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+          --health-start-period 15s
+
+    env:
+      # Read by TafaqqadFactory; the database name must end with _Tests
+      TAFAQQAD_TEST_CONNECTION: "Server=localhost,1433;Database=TafaqqadDb_Tests;User Id=sa;Password=CiTestOnly_2026;TrustServerCertificate=True"
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore Tafaqqad.slnx
+
+      - name: Build
+        run: dotnet build Tafaqqad.slnx --no-restore
+
+      - name: Test
+        run: dotnet test Tafaqqad.slnx --no-build
