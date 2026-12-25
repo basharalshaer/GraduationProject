@@ -23,4 +23,7 @@ public class Payment
     public DateTime? RefundedAt { get; set; }
     [MaxLength(100)]
     public string? RefundRef { get; set; }
+    // CM1: the platform's share. The percentage is the one on the day the client paid (0 = paid before CM1)
+    public decimal CommissionPercent { get; set; }
+    public decimal CommissionAmount { get; set; }
 }

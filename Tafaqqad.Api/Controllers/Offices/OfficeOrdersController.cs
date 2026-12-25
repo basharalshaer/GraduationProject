@@ -210,7 +210,7 @@ public class OfficeOrdersController : OfficeApiController
                     x.Engineer.Specialty,
                     x.Engineer.YearsExperience
                 },
-                Payment = x.Payment == null ? null : new { x.Payment.Status, x.Payment.Amount, x.Payment.PaidAt, x.Payment.RefundAmount, x.Payment.RefundedAt },
+                Payment = x.Payment == null ? null : new { x.Payment.Status, x.Payment.Amount, x.Payment.PaidAt, x.Payment.RefundAmount, x.Payment.RefundedAt, x.Payment.CommissionPercent, x.Payment.CommissionAmount },
                 Report = x.Report == null ? null : new
                 {
                     x.Report.ReportNo,
@@ -258,13 +258,16 @@ public class OfficeOrdersController : OfficeApiController
                 Specialty = b.Engineer.Specialty,
                 YearsExperience = b.Engineer.YearsExperience
             },
-            Payment = b.Payment is null ? null : new BookingPaymentDto
+            Payment = b.Payment is null ? null : new OfficeOrderPaymentDto
             {
                 Status = b.Payment.Status.ToString(),
                 Amount = b.Payment.Amount,
                 PaidAt = b.Payment.PaidAt,
                 RefundAmount = b.Payment.RefundAmount,
-                RefundedAt = b.Payment.RefundedAt
+                RefundedAt = b.Payment.RefundedAt,
+                CommissionPercent = b.Payment.CommissionPercent,
+                CommissionAmount = b.Payment.CommissionAmount,
+                NetAmount = b.Payment.Amount - (b.Payment.RefundAmount ?? 0m) - b.Payment.CommissionAmount
             },
             Report = b.Report is null ? null : new OfficeOrderReportDto
             {

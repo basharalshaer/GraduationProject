@@ -164,6 +164,7 @@ It works **without internet** once `start-demo.cmd` has run one time on that mac
 | `BookingExpiry:Enabled` | `true` | Closes unpaid bookings that nobody answered (`BookingExpiryWorker`). Off in the tests |
 | `BookingExpiry:ReplyHours` | `48` | How long the office or the client has to reply |
 | `BookingExpiry:CheckEveryMinutes` | `60` | How often it checks |
+| `Commission:Percent` | `10` | The platform's share of a paid booking (0–100), taken from the office's money. Copied onto each payment, so a change only affects new payments |
 | `App:FrontendBaseUrl` | `http://localhost:5173` | Used to build the links in emails (`/set-password?token=...`) |
 | `Cors:Origins` | `["http://localhost:5173", ...]` | Frontend addresses allowed to call the API |
 
@@ -346,6 +347,12 @@ Base URL: `https://localhost:7281/api`. JSON uses camelCase. Enum values are sen
 |---|---|---|
 | GET | `/?officeId=&action=&actor=&search=&from=&to=&page=&pageSize=` | Search all audit rows, newest first (`to` includes the whole day) |
 | GET | `/actions` | The action names, for a dropdown |
+
+### Admin – commission – `api/admin/commission` (Admin)
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | `/?from=&to=` | The platform's commission: `earned` (report issued, or a late cancel that kept part of the price), `pending` (paid, no report yet) and `offices`. `from` and `to` are Jordan days, both included, and filter the earned part only |
 
 ### Office portal – `api/office/...` (Office)
 

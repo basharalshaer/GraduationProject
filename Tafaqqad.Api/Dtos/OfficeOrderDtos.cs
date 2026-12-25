@@ -46,6 +46,14 @@ public class OfficeOrderReportDto
     public DateTime? IssuedAt { get; set; }
 }
 
+/// CM1: what the client sees, plus the platform's commission (only the office sees it)
+public class OfficeOrderPaymentDto : BookingPaymentDto
+{
+    public decimal CommissionPercent { get; set; }
+    public decimal CommissionAmount { get; set; }
+    public decimal NetAmount { get; set; }                    // the office's share: paid - refunded - commission
+}
+
 public class OfficeOrderDetailsDto
 {
     public Guid Id { get; set; }
@@ -67,7 +75,7 @@ public class OfficeOrderDetailsDto
     public OfficeOrderClientDto Client { get; set; } = new();
     public BookingPropertyDto Property { get; set; } = new();
     public OfficeOrderEngineerDto? Engineer { get; set; }
-    public BookingPaymentDto? Payment { get; set; }
+    public OfficeOrderPaymentDto? Payment { get; set; }
     public OfficeOrderReportDto? Report { get; set; }
     public List<BookingHistoryItemDto> History { get; set; } = new();
 }

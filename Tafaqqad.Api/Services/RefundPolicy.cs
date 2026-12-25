@@ -31,6 +31,7 @@ public static class RefundPolicy
         payment.RefundAmount = amount;
         payment.RefundedAt = DateTime.UtcNow;
         payment.RefundRef = result.Reference;
+        CommissionPolicy.Apply(payment);   // CM1: no commission on money that went back to the client
         return true;
     }
 }
