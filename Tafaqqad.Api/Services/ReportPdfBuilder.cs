@@ -50,6 +50,10 @@ public static class ReportPdfBuilder
                     col.Item().Element(c => InfoBlock(c, r, sealPath, verifyUrl));
                     col.Item().Element(c => ScoreBlock(c, r));
 
+                    // L3: a land report is not a soil report
+                    if (r.Notice is not null)
+                        col.Item().Border(1).BorderColor(Color.FromHex("#f59e0b")).Padding(8).Text(r.Notice).Bold();
+
                     if (!string.IsNullOrWhiteSpace(r.Summary))
                         col.Item().Element(c => SummaryBlock(c, r.Summary));
 
@@ -60,7 +64,7 @@ public static class ReportPdfBuilder
                     foreach (var section in r.Sections)
                     {
                         var explanation = r.AiExplanation?.Sections.FirstOrDefault(x => x.SectionTypeId == section.SectionTypeId);
-                        col.Item().Element(c => SectionBlock(c, section, explanation, photoPaths));
+                        col.Item().Element(c => SectionBlock(c, section, explanation, photoPaths, r.IsLand));
                     }
 
                     if (r.AiExplanation is not null)
@@ -184,9 +188,10 @@ public static class ReportPdfBuilder
         });
     }
 
-    private static void SectionBlock(IContainer c, ReportSectionDto s, AiSectionExplanationDto? ai, IReadOnlyDictionary<Guid, string> photoPaths)
+    private static void SectionBlock(IContainer c, ReportSectionDto s, AiSectionExplanationDto? ai,
+        IReadOnlyDictionary<Guid, string> photoPaths, bool isLand)
     {
-        var (label, color) = RatingStyle(s.Rating);
+        var (label, color) = RatingStyle(s.Rating, isLand);
 
         c.Border(1).BorderColor(LineColor).Padding(10).Column(col =>
         {
@@ -209,7 +214,7 @@ public static class ReportPdfBuilder
             // The checklist items and the engineer's extra problems, each with its own note and photos
             foreach (var item in s.Items)
             {
-                var (itemLabel, itemColor) = RatingStyle(item.Rating);
+                var (itemLabel, itemColor) = RatingStyle(item.Rating, isLand);
                 col.Item().BorderTop(1).BorderColor(LineColor).PaddingTop(4).Column(ic =>
                 {
                     ic.Spacing(3);
@@ -301,10 +306,10 @@ public static class ReportPdfBuilder
     };
 
     // Same words as the engineer's screen in the frontend
-    private static (string Label, Color Color) RatingStyle(string? rating) => rating switch
+    private static (string Label, Color Color) RatingStyle(string? rating, bool isLand) => rating switch
     {
         "Ok" => ("سليم", Color.FromHex("#10b981")),
-        "NeedsMaintenance" => ("يحتاج صيانة", Color.FromHex("#f59e0b")),
+        "NeedsMaintenance" => (isLand ? "يحتاج معالجة" : "يحتاج صيانة", Color.FromHex("#f59e0b")),
         "Bad" => ("حالة سيئة", Color.FromHex("#ef4444")),
         "NotApplicable" => ("غير موجود", Colors.Grey.Medium),
         _ => ("غير مقيّم", Colors.Grey.Medium)

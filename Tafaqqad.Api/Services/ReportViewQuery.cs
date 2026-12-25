@@ -76,6 +76,8 @@ public static class ReportViewQuery
             EngineerSpecialty = r.EngineerSpecialty,
             EngineerSyndicateNo = r.EngineerSyndicateNo,
             Property = BookingPropertyDto.From(r.Property),
+            IsLand = types.Any(t => t.ForLand),
+            Notice = types.Any(t => t.ForLand) ? ReportSectionTypes.LandNotice : null,
             AiStatus = r.AiStatus.ToString(),
             AiExplanation = r.AiStatus == AiExplanationStatus.Ready ? ParseExplanation(r.AiExplanationJson) : null,
             Sections = types.Select(t =>

@@ -8,6 +8,10 @@ namespace Tafaqqad.Api.Services;
 /// L2: the single place that decides which sections a report has.
 public static class ReportSectionTypes
 {
+    /// L3: shown on every land report (the page and the PDF), so nobody takes it for a soil report.
+    public const string LandNotice =
+        "هذا كشف بصري، ولا يغني عن تقرير استطلاع الموقع (فحص التربة) قبل البناء، ولا يشمل الملكية أو التنظيم.";
+
     /// Land gets the land sections, everything else the building ones. A land report that was already written
     /// with the building sections (before L2) keeps them, so an old report never changes.
     public static async Task<List<SectionType>> ForReportAsync(

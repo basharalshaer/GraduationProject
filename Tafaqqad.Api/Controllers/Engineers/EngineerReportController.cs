@@ -697,6 +697,7 @@ public class EngineerReportController : EngineerApiController
             Score = report.Status == ReportStatus.Issued ? report.OverallScore : ReportScoring.Calculate(rated),
             IsComplete = missing.Count == 0,
             Missing = missing,
+            IsLand = types.Any(t => t.ForLand),
             Sections = types.Select(t =>
             {
                 byType.TryGetValue(t.Id, out var s);

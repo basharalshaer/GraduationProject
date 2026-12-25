@@ -4,10 +4,11 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Tafaqqad.Api.Models.Entities;
 using Tafaqqad.Api.Models.Enums;
+using Tafaqqad.Api.Services;
 
 namespace Tafaqqad.Api.Tests;
 
-/// L2: land has its own report sections; every other property keeps the five building sections.
+/// L2 + L3: land has its own report sections; every other property keeps the five building sections.
 [Collection(ApiCollection.Name)]
 public class LandReportTests
 {
@@ -85,6 +86,20 @@ public class LandReportTests
     }
 
     [Fact]
+    public async Task Only_a_land_report_is_marked_as_land_and_carries_the_notice()
+    {
+        var land = await NewDraftAsync(PropertyType.Land);
+        Assert.True((await land.Engineer.GetFromJsonAsync<JsonElement>(land.Url)).GetProperty("isLand").GetBoolean());
+
+        var villa = await NewDraftAsync(PropertyType.Villa);
+        Assert.False((await villa.Engineer.GetFromJsonAsync<JsonElement>(villa.Url)).GetProperty("isLand").GetBoolean());
+        var view = await _factory.QueryAsync(db => ReportViewQuery.FindAsync(db, r => r.BookingId == villa.BookingId));
+        Assert.NotNull(view);
+        Assert.False(view.IsLand);
+        Assert.Null(view.Notice);
+    }
+
+    [Fact]
     public async Task A_section_of_the_other_kind_is_refused()
     {
         var land = await NewDraftAsync(PropertyType.Land);
@@ -155,6 +170,8 @@ public class LandReportTests
         Assert.Equal(LandSections, NamesOf(view));
         Assert.Equal(70, view.GetProperty("overallScore").GetInt32());
         Assert.Equal("Bad", SectionsOf(view)[0].GetProperty("rating").GetString());
+        Assert.True(view.GetProperty("isLand").GetBoolean());
+        Assert.Equal(ReportSectionTypes.LandNotice, view.GetProperty("notice").GetString());
 
         var pdf = await clientHttp.GetAsync($"/api/reports/{view.GetProperty("id").GetGuid()}/pdf");
         Assert.Equal(HttpStatusCode.OK, pdf.StatusCode);
