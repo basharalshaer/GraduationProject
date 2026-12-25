@@ -82,6 +82,11 @@ builder.Services.Configure<GeminiOptions>(builder.Configuration.GetSection("Gemi
 builder.Services.AddHttpClient<IReportExplainer, GeminiReportExplainer>();
 builder.Services.AddSingleton<IAiExplanationQueue, AiExplanationQueue>();
 builder.Services.AddHostedService<AiExplanationWorker>();
+
+// Task 2: closes the unpaid bookings that nobody answered in time
+builder.Services.Configure<BookingExpiryOptions>(builder.Configuration.GetSection("BookingExpiry"));
+builder.Services.AddScoped<BookingExpiryService>();
+builder.Services.AddHostedService<BookingExpiryWorker>();
 builder.Services.AddSingleton<IPaymentGateway, FakePaymentGateway>();   // swap for a real gateway later
 
 builder.Services.AddExceptionHandler<Tafaqqad.Api.Infrastructure.GlobalExceptionHandler>();

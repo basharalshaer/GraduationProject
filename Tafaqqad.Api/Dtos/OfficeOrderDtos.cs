@@ -59,7 +59,7 @@ public class OfficeOrderDetailsDto
     public decimal? FinalPrice { get; set; }
     public string? PriceReason { get; set; }
     public string? RejectionReason { get; set; }
-    public string? CancelledBy { get; set; }                  // PC2: "Client" or "Office"
+    public string? CancelledBy { get; set; }                  // PC2: "Client", "Office" or "System" (nobody replied in time)
     public string? CancellationReason { get; set; }
 
     public OfficeOrderClientDto Client { get; set; } = new();

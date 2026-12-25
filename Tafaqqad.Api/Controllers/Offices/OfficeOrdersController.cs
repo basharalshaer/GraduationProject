@@ -217,7 +217,7 @@ public class OfficeOrdersController : OfficeApiController
                 },
                 History = x.StatusHistory
                     .OrderBy(h => h.ChangedAt)
-                    .Select(h => new { h.FromStatus, h.ToStatus, Role = h.ChangedByUser.Role, h.ChangedAt, h.Note })
+                    .Select(h => new { h.FromStatus, h.ToStatus, Role = (UserRole?)h.ChangedByUser!.Role, h.ChangedAt, h.Note })
                     .ToList()
             })
             .FirstOrDefaultAsync();
@@ -241,7 +241,9 @@ public class OfficeOrdersController : OfficeApiController
             FinalPrice = b.FinalPrice,
             PriceReason = b.PriceReason,
             RejectionReason = b.RejectionReason,
-            CancelledBy = b.CancelledByRole?.ToString(),
+            CancelledBy = b.CancelledByRole?.ToString()
+                // Task 2: cancelled by nobody = the time to reply ran out
+                ?? (b.Status == BookingStatus.Cancelled && b.History.LastOrDefault() is { Role: null } ? "System" : null),
             CancellationReason = b.CancellationReason,
             Client = new OfficeOrderClientDto { FullName = b.Client.FullName, Phone = b.Client.Phone },
             Property = BookingPropertyDto.From(b.Property),
@@ -271,7 +273,7 @@ public class OfficeOrdersController : OfficeApiController
             {
                 FromStatus = h.FromStatus?.ToString(),
                 ToStatus = h.ToStatus.ToString(),
-                ChangedBy = h.Role.ToString(),
+                ChangedBy = h.Role?.ToString() ?? "System",
                 ChangedAt = h.ChangedAt,
                 Note = h.Note
             }).ToList()
@@ -482,7 +484,8 @@ public class OfficeOrdersController : OfficeApiController
             return StatusCode(StatusCodes.Status403Forbidden, new { message = "This office is suspended. Please contact support." });
 
         // R1: the office picks a reason; the client sees its fixed text
-        if (!Enum.TryParse<RejectionReasonCode>(req.Code, ignoreCase: true, out var code) || !Enum.IsDefined(code))
+        if (!Enum.TryParse<RejectionReasonCode>(req.Code, ignoreCase: true, out var code)
+            || RejectionReasons.All.All(r => r.Code != code))      // NoResponse is only for the system
             return BadRequest(new { message = "Choose one of the rejection reasons.", code = "INVALID_REJECTION_CODE" });
         var reason = RejectionReasons.Find(code)!.TextAr;
 

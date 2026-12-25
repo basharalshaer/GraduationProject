@@ -8,6 +8,11 @@ public static class RejectionReasons
 {
     public record Reason(RejectionReasonCode Code, string TextAr, bool AllowsRebook);
 
+    /// Task 2: set by the system when the office doesn't reply in time. Not in All: an office can't pick it.
+    public static readonly Reason NoResponse = new(RejectionReasonCode.NoResponse,
+        "لم يردّ المكتب على الطلب خلال المهلة المحددة.", AllowsRebook: true);
+
+    /// The reasons an office can pick.
     public static readonly IReadOnlyList<Reason> All = new[]
     {
         new Reason(RejectionReasonCode.DateUnavailable,
@@ -21,5 +26,7 @@ public static class RejectionReasons
     };
 
     public static Reason? Find(RejectionReasonCode? code) =>
-        code is null ? null : All.FirstOrDefault(r => r.Code == code);
+        code is null ? null
+        : code == RejectionReasonCode.NoResponse ? NoResponse
+        : All.FirstOrDefault(r => r.Code == code);
 }
