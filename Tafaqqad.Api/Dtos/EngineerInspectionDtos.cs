@@ -6,6 +6,7 @@ public class EngineerInspectionListItemDto
     public string Status { get; set; } = string.Empty;
     public string Tab { get; set; } = string.Empty;            // upcoming, in-progress, completed
     public DateOnly ScheduledDate { get; set; }
+    public string? TimeSlot { get; set; }                     // task 5: Morning, Afternoon, or null = any time
     public bool IsToday { get; set; }
     public bool CanStart { get; set; }
     public string ClientName { get; set; } = string.Empty;
@@ -37,6 +38,7 @@ public class EngineerInspectionDetailsDto
     public string Status { get; set; } = string.Empty;
     public string Tab { get; set; } = string.Empty;
     public DateOnly ScheduledDate { get; set; }
+    public string? TimeSlot { get; set; }                     // task 5: Morning, Afternoon, or null = any time
     public bool IsToday { get; set; }
     public bool CanStart { get; set; }
     public string OfficeName { get; set; } = string.Empty;

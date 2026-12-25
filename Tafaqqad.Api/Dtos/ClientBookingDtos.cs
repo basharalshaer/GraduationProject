@@ -16,6 +16,9 @@ public class CreateBookingRequest : IValidatableObject
     /// "yyyy-MM-dd", e.g. "2026-11-30"
     [Required] public DateOnly? ScheduledDate { get; set; }
 
+    /// Task 5: Morning (9-13) or Afternoon (13-17). Optional for now: null means any time.
+    public string? TimeSlot { get; set; }
+
     public BookingPropertyInput? Property { get; set; }
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
@@ -61,6 +64,7 @@ public class CreateBookingResponse
     public Guid Id { get; set; }
     public string Status { get; set; } = string.Empty;
     public DateOnly ScheduledDate { get; set; }
+    public string? TimeSlot { get; set; }                     // task 5: Morning, Afternoon, or null = any time
     public decimal InitialPrice { get; set; }           // PricePerM2 x AreaM2, rounded to 2 decimals
     public decimal PricePerM2 { get; set; }
     public decimal AreaM2 { get; set; }
@@ -77,6 +81,7 @@ public class ClientBookingListItemDto
     public string Tab { get; set; } = string.Empty;      // awaiting-office, awaiting-me, in-progress, completed, closed
     public bool IsExpired { get; set; }                  // unpaid and its day has passed (shown in "closed")
     public DateOnly ScheduledDate { get; set; }
+    public string? TimeSlot { get; set; }                     // task 5: Morning, Afternoon, or null = any time
     public decimal InitialPrice { get; set; }
     public decimal? FinalPrice { get; set; }
     public DateTime CreatedAt { get; set; }
@@ -119,6 +124,7 @@ public class ClientBookingDetailsDto
     public bool CanPay { get; set; }            // PriceApproved: show "pay"
     public bool CanReview { get; set; }         // C2c: Completed and not reviewed yet: show "rate the office"
     public DateOnly ScheduledDate { get; set; }
+    public string? TimeSlot { get; set; }                     // task 5: Morning, Afternoon, or null = any time
     public decimal InitialPrice { get; set; }
     public decimal? FinalPrice { get; set; }
     public string? PriceReason { get; set; }

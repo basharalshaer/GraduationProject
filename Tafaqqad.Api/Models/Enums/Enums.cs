@@ -23,5 +23,7 @@ public enum PropertyType { Apartment, Villa, Commercial, Land }
 public enum RejectionReasonCode { DateUnavailable, ScheduleConflict, NoEngineerAvailable, Other, NoResponse }
 // PC2: why an office cancelled a booking after accepting it (fixed texts in OfficeCancelReasons)
 public enum OfficeCancelCode { EngineerUnavailable, OfficeEmergency, Other }
+// Task 5: the part of the day the client chose (hours and Arabic text in TimeSlots)
+public enum BookingTimeSlot { Morning, Afternoon }
 // AD1: a maintenance company asks to advertise on the report page. No InfoRequested: it is a short form.
 public enum AdRequestStatus { Pending, Approved, Rejected }

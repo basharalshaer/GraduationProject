@@ -85,7 +85,7 @@ public class ClientBookingsController : ClientApiController
     /// <remarks>
     /// The starting price is the office's price per m2 for the property type times the area, rounded to 2 decimals.
     /// The property is a new one (propertyType + property) or a saved one of this client (propertyId).
-    /// Error codes: PROPERTY_NOT_FOUND, PRICE_NOT_FOUND (type unknown or not priced by this office), LOCATION_INCOMPLETE, INVALID_LOCATION_URL, LOCATION_REQUIRED, DATE_TOO_SOON, DATE_TOO_FAR,
+    /// Error codes: PROPERTY_NOT_FOUND, PRICE_NOT_FOUND (type unknown or not priced by this office), LOCATION_INCOMPLETE, INVALID_LOCATION_URL, LOCATION_REQUIRED, INVALID_TIME_SLOT, SLOT_CLOSED, DATE_TOO_SOON, DATE_TOO_FAR,
     /// OFFICE_CLOSED, TOO_MANY_OPEN_BOOKINGS, DUPLICATE_BOOKING, FULLY_BOOKED, SLOT_BUSY, ACCOUNT_NOT_ACTIVE.
     /// </remarks>
     [HttpPost]
@@ -153,12 +153,23 @@ public class ClientBookingsController : ClientApiController
         if (date > today.AddDays(MaxDaysAhead))
             return BadRequest(new { message = $"You can book up to {MaxDaysAhead} days ahead.", code = "DATE_TOO_FAR" });
 
-        // 4) The office must be open on that weekday
+        // Task 5: morning or afternoon (optional)
+        BookingTimeSlot? timeSlot = null;
+        if (!string.IsNullOrWhiteSpace(req.TimeSlot))
+        {
+            if (!Enum.TryParse<BookingTimeSlot>(req.TimeSlot, ignoreCase: true, out var chosen) || !Enum.IsDefined(chosen))
+                return BadRequest(new { message = "The time slot must be Morning or Afternoon.", code = "INVALID_TIME_SLOT" });
+            timeSlot = chosen;
+        }
+
+        // 4) The office must be open on that weekday, and in that part of the day
         var weekday = date.DayOfWeek;
-        var isOpen = await Db.OfficeWorkingHours.AnyAsync(h =>
+        var hours = await Db.OfficeWorkingHours.AsNoTracking().FirstOrDefaultAsync(h =>
             h.OfficeId == office.Id && h.Weekday == weekday && !h.IsClosed);
-        if (!isOpen)
+        if (hours is null)
             return BadRequest(new { message = "The office is closed on this day.", code = "OFFICE_CLOSED" });
+        if (timeSlot is not null && !TimeSlots.IsOpen(timeSlot.Value, hours.OpenTime, hours.CloseTime))
+            return BadRequest(new { message = "The office is closed in this part of the day. Choose the other one.", code = "SLOT_CLOSED" });
 
         // 5) Limit unpaid bookings per client (expired ones, whose day has passed, don't count)
         var openCount = await Db.Bookings.CountAsync(b => b.ClientId == clientId
@@ -216,6 +227,7 @@ public class ClientBookingsController : ClientApiController
                 OfficeId = office.Id,
                 PropertyId = property.Id,
                 ScheduledDate = date,
+                TimeSlot = timeSlot,
                 Status = BookingStatus.Requested,
                 InitialPrice = initialPrice,           // snapshot: later price changes don't affect it
                 CreatedAt = now
@@ -244,7 +256,7 @@ public class ClientBookingsController : ClientApiController
             await _email.SendAsync(office.OwnerUser.Email, "طلب فحص جديد - تفقّد",
                 $"مرحباً {office.OwnerUser.FullName}،{Environment.NewLine}" +
                 $"وصلكم طلب فحص جديد من {client.FullName}.{Environment.NewLine}" +
-                $"نوع العقار: {price.PropertyType}، الموعد: {date:yyyy-MM-dd}، العنوان: {property.Address}.{Environment.NewLine}" +
+                $"نوع العقار: {price.PropertyType}، الموعد: {TimeSlots.When(booking)}، العنوان: {property.Address}.{Environment.NewLine}" +
                 "يرجى مراجعة الطلب من لوحة المكتب.");
             emailSent = true;
         }
@@ -259,6 +271,7 @@ public class ClientBookingsController : ClientApiController
             Id = booking.Id,
             Status = booking.Status.ToString(),
             ScheduledDate = booking.ScheduledDate,
+            TimeSlot = booking.TimeSlot?.ToString(),
             InitialPrice = booking.InitialPrice,
             PricePerM2 = price.PricePerM2,
             AreaM2 = p.AreaM2,
@@ -338,6 +351,7 @@ public class ClientBookingsController : ClientApiController
                 b.Id,
                 b.Status,
                 b.ScheduledDate,
+                b.TimeSlot,
                 b.InitialPrice,
                 b.FinalPrice,
                 b.CreatedAt,
@@ -365,6 +379,7 @@ public class ClientBookingsController : ClientApiController
                 Tab = TabOf(r.Status, r.ScheduledDate, today),
                 IsExpired = IsExpired(r.Status, r.ScheduledDate, today),
                 ScheduledDate = r.ScheduledDate,
+                TimeSlot = r.TimeSlot?.ToString(),
                 InitialPrice = r.InitialPrice,
                 FinalPrice = r.FinalPrice,
                 CreatedAt = r.CreatedAt,
@@ -394,6 +409,7 @@ public class ClientBookingsController : ClientApiController
                 x.Id,
                 x.Status,
                 x.ScheduledDate,
+                x.TimeSlot,
                 x.InitialPrice,
                 x.FinalPrice,
                 x.PriceReason,
@@ -448,6 +464,7 @@ public class ClientBookingsController : ClientApiController
             CanPay = b.Status == BookingStatus.PriceApproved && !expired,
             CanReview = b.Status == BookingStatus.Completed && b.Review is null,   // C2c
             ScheduledDate = b.ScheduledDate,
+            TimeSlot = b.TimeSlot?.ToString(),
             InitialPrice = b.InitialPrice,
             FinalPrice = b.FinalPrice,
             PriceReason = b.PriceReason,
@@ -759,13 +776,13 @@ public class ClientBookingsController : ClientApiController
         // Tell the office and the assigned engineer (after saving; failures don't undo the payment)
         var officeEmailSent = await TrySendAsync(booking.Office.OwnerUser.Email, "تم دفع طلب فحص - تفقّد",
             $"مرحباً {booking.Office.OwnerUser.FullName}،{Environment.NewLine}" +
-            $"تم دفع {payment.Amount:0.##} دينار لطلب الفحص بتاريخ {booking.ScheduledDate:yyyy-MM-dd}.{Environment.NewLine}" +
+            $"تم دفع {payment.Amount:0.##} دينار لطلب الفحص بتاريخ {TimeSlots.When(booking)}.{Environment.NewLine}" +
             $"المهندس المكلّف: {booking.Engineer?.User.FullName}.");
 
         var engineerEmailSent = booking.Engineer is not null && await TrySendAsync(booking.Engineer.User.Email,
             "فحص جديد مؤكّد - تفقّد",
             $"مرحباً {booking.Engineer.User.FullName}،{Environment.NewLine}" +
-            $"لديك فحص مؤكّد بتاريخ {booking.ScheduledDate:yyyy-MM-dd}.{Environment.NewLine}" +
+            $"لديك فحص مؤكّد بتاريخ {TimeSlots.When(booking)}.{Environment.NewLine}" +
             $"نوع العقار: {booking.Property.Type}، العنوان: {booking.Property.Address}.{Environment.NewLine}" +
             "التفاصيل في صفحة فحوصاتي.");
 

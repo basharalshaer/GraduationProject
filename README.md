@@ -376,6 +376,7 @@ Body:
   "officeId": "…",
   "propertyType": "Apartment",
   "scheduledDate": "2026-11-30",
+  "timeSlot": "Morning",
   "property": {
     "areaM2": 120, "floor": 2, "bedrooms": 3, "bathrooms": 2, "buildingAge": 5,
     "hasElevator": true, "hasParking": false,
@@ -392,7 +393,7 @@ Body:
 - A client can have at most **5 open (unpaid) requests**, and only one per office per day.
 - An office takes at most its daily capacity per day. A database lock per office and day stops two clients from taking the last place.
 
-**201** returns `{ id, status, scheduledDate, initialPrice, pricePerM2, areaM2, officeName, propertyType, emailSent, message }`. An office that isn't Active gives **404**.
+**201** returns `{ id, status, scheduledDate, timeSlot, initialPrice, pricePerM2, areaM2, officeName, propertyType, emailSent, message }`. An office that isn't Active gives **404**.
 
 | Status | `code` | Meaning |
 |---|---|---|
@@ -403,6 +404,8 @@ Body:
 | 400 | `DATE_TOO_SOON` | Today or earlier |
 | 400 | `DATE_TOO_FAR` | More than 60 days ahead |
 | 400 | `OFFICE_CLOSED` | The office is closed on that weekday |
+| 400 | `INVALID_TIME_SLOT` | `timeSlot` is not `Morning` (9-13) or `Afternoon` (13-17). It is optional: null means any time |
+| 400 | `SLOT_CLOSED` | The office is closed in that part of the day |
 | 403 | `ACCOUNT_NOT_ACTIVE` | The client account isn't active |
 | 409 | `TOO_MANY_OPEN_BOOKINGS` | Already 5 open requests |
 | 409 | `DUPLICATE_BOOKING` | Already an open request with this office on that day |
