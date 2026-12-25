@@ -18,6 +18,7 @@ public class EngineerReportController : EngineerApiController
     private const int MaxPhotosPerSection = 6;
     private const int MaxPhotosPerItem = 3;
     private const int MaxExtraItemsPerSection = 10;
+    private const int MaxRepairCost = 1_000_000;          // K2: dinars; stops a typing mistake, not a real limit
 
     private readonly IFileStorage _files;
     private readonly IAppEmailSender _email;
@@ -155,6 +156,7 @@ public class EngineerReportController : EngineerApiController
             }
             if (rating is not null) section.Rating = rating;
             section.Notes = notes;
+            DropCostWithoutProblem(section);
         }
 
         // 3) The summary changes only when it's sent
@@ -251,6 +253,7 @@ public class EngineerReportController : EngineerApiController
             item.Rating = rating;
             item.Notes = notes;
             section.Rating = DeriveRating(itemTypes, items);
+            DropCostWithoutProblem(section);
 
             try
             {
@@ -289,9 +292,51 @@ public class EngineerReportController : EngineerApiController
         Db.ReportPhotos.RemoveRange(photos);
         Db.ReportItems.Remove(item);
         section.Rating = DeriveRating(itemTypes, rest);
+        DropCostWithoutProblem(section);
         await Db.SaveChangesAsync();
         foreach (var photo in photos) _files.DeleteFile(photo.FileUrl);   // only after the rows are gone
 
+        return Ok(await BuildDtoAsync(report));
+    }
+
+    /// <summary>Saves the engineer's rough repair cost of a section that has a problem. Returns the whole report.</summary>
+    /// <remarks>
+    /// Optional, in whole dinars. Send both min and max, or neither to remove it. It is removed by itself when the
+    /// section has no problem any more, and it never changes the score.
+    /// Error codes: REPORT_NOT_STARTED, REPORT_ISSUED, NOT_IN_PROGRESS, UNKNOWN_SECTION, INVALID_COST, SECTION_HAS_NO_PROBLEM.
+    /// </remarks>
+    [HttpPut("sections/{sectionTypeId:guid}/repair-cost")]
+    public async Task<IActionResult> SaveRepairCost(Guid bookingId, Guid sectionTypeId, SaveRepairCostRequest req)
+    {
+        var (report, error) = await FindDraftAsync(bookingId);
+        if (error is not null) return error;
+
+        if ((await SectionTypesOfAsync(report!)).All(t => t.Id != sectionTypeId))
+            return BadRequest(new { message = $"Unknown section '{sectionTypeId}'.", code = "UNKNOWN_SECTION" });
+
+        var clearing = req.Min is null && req.Max is null;
+        if (!clearing && (req.Min is null || req.Max is null
+            || req.Min < 1 || req.Max > MaxRepairCost || req.Min > req.Max))
+            return BadRequest(new
+            {
+                message = $"Send both min and max, from 1 to {MaxRepairCost} dinars, with min not above max.",
+                code = "INVALID_COST"
+            });
+
+        var section = report!.Sections.FirstOrDefault(s => s.SectionTypeId == sectionTypeId);
+        if (!clearing && !HasProblem(section?.Rating))
+            return Conflict(new
+            {
+                message = "Only a section that needs maintenance or is bad can have a repair cost.",
+                code = "SECTION_HAS_NO_PROBLEM"
+            });
+
+        if (section is not null)
+        {
+            section.RepairCostMin = req.Min;
+            section.RepairCostMax = req.Max;
+            await Db.SaveChangesAsync();
+        }
         return Ok(await BuildDtoAsync(report));
     }
 
@@ -439,6 +484,7 @@ public class EngineerReportController : EngineerApiController
             .OrderBy(i => i.CreatedAt).ThenBy(i => i.Id)
             .ToListAsync();
         ApplyItemRatings(report, itemTypes, items);   // saved with the report below
+        foreach (var section in report.Sections) DropCostWithoutProblem(section);
         var missing = FindMissing(types, itemTypes, report, items);
 
         if (missing.Count > 0)
@@ -603,6 +649,17 @@ public class EngineerReportController : EngineerApiController
         return allNotApplicable ? SectionRating.NotApplicable : null;
     }
 
+    private static bool HasProblem(SectionRating? rating) =>
+        rating is SectionRating.NeedsMaintenance or SectionRating.Bad;
+
+    /// K2: a repair cost only makes sense beside a problem.
+    private static void DropCostWithoutProblem(ReportSection section)
+    {
+        if (HasProblem(section.Rating)) return;
+        section.RepairCostMin = null;
+        section.RepairCostMax = null;
+    }
+
     /// Sections that have items take their rating from them.
     private static void ApplyItemRatings(InspectionReport report, List<SectionItemType> itemTypes, List<ReportItem> items)
     {
@@ -709,6 +766,8 @@ public class EngineerReportController : EngineerApiController
                     SortOrder = t.SortOrder,
                     Rating = s?.Rating?.ToString(),
                     Notes = s?.Notes,
+                    RepairCostMin = s?.RepairCostMin,
+                    RepairCostMax = s?.RepairCostMax,
                     Photos = s is null ? new() : ReportItemMapper.Photos(s.Photos),
                     Items = ReportItemMapper.Items(t.Id, s, itemTypes, savedItems, withUnsaved: isDraft)
                 };

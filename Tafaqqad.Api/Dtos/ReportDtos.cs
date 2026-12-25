@@ -18,6 +18,8 @@ public class ReportSectionDto
     public int SortOrder { get; set; }
     public string? Rating { get; set; }                  // null = not rated yet; Ok, NeedsMaintenance, Bad, NotApplicable
     public string? Notes { get; set; }
+    public int? RepairCostMin { get; set; }              // K2: the engineer's rough repair cost in dinars; null = none given
+    public int? RepairCostMax { get; set; }
     public List<ReportPhotoDto> Photos { get; set; } = new();     // every photo of the section, item photos too
 
     /// The checklist of the section. A draft lists every checklist item (saved or not) then the extra problems;
@@ -77,6 +79,13 @@ public class SaveReportItemRequest
     [StringLength(150)] public string? Name { get; set; }
     public string? Rating { get; set; }          // Ok, NeedsMaintenance, Bad, NotApplicable; empty = not rated
     [StringLength(2000)] public string? Notes { get; set; }
+}
+
+/// K2: the engineer's rough repair cost of one section, in whole dinars. Both empty = remove it.
+public class SaveRepairCostRequest
+{
+    public int? Min { get; set; }
+    public int? Max { get; set; }
 }
 
 public class UploadReportPhotoForm
