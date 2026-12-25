@@ -4,19 +4,21 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Tafaqqad.Api.Models.Entities;
 using Tafaqqad.Api.Models.Enums;
+using Tafaqqad.Api.Services;
 
 namespace Tafaqqad.Api.Tests;
 
-/// K2: the engineer's own rough repair cost of a section with a problem.
+/// K2 + K3: the engineer's own rough repair cost of a section with a problem.
 [Collection(ApiCollection.Name)]
 public class RepairCostTests
 {
     private const string Electricity = "الكهرباء";
+    private const string Plumbing = "السباكة";
 
     private readonly TafaqqadFactory _factory;
     public RepairCostTests(TafaqqadFactory factory) => _factory = factory;
 
-    private record Draft(HttpClient Engineer, string Url);
+    private record Draft(HttpClient Engineer, string Url, HttpClient Client, Guid BookingId);
 
     /// A draft where electricity is bad and the other four sections are fine: ready to be issued.
     private async Task<Draft> DraftWithBadElectricityAsync()
@@ -59,7 +61,7 @@ public class RepairCostTests
             };
         }).ToList();
         (await http.PutAsJsonAsync(url, new { summary = "ملخص", sections })).EnsureSuccessStatusCode();
-        return new Draft(http, url);
+        return new Draft(http, url, _factory.CreateClientFor(client), booking.Id);
     }
 
     private static async Task<JsonElement> SectionAsync(Draft draft, string name)
@@ -140,5 +142,65 @@ public class RepairCostTests
 
         await AssertCodeAsync(await SaveCostAsync(draft, Electricity, 10, 20), HttpStatusCode.Conflict, "REPORT_ISSUED");
         Assert.Equal(200, (await SectionAsync(draft, Electricity)).GetProperty("repairCostMin").GetInt32());
+    }
+
+    /// Gives the plumbing a problem too, so the report has two sections that can have a cost.
+    private static async Task BreakPlumbingAsync(Draft draft)
+    {
+        var id = (await SectionAsync(draft, Plumbing)).GetProperty("sectionTypeId").GetGuid();
+        (await draft.Engineer.PutAsJsonAsync(draft.Url, new
+        {
+            sections = new[] { new { sectionTypeId = id, rating = "NeedsMaintenance", notes = "تسريب بسيط" } }
+        })).EnsureSuccessStatusCode();
+    }
+
+    private static async Task<JsonElement> IssueAndViewAsync(Draft draft)
+    {
+        (await draft.Engineer.PostAsync($"{draft.Url}/issue", null)).EnsureSuccessStatusCode();
+        return await draft.Client.GetFromJsonAsync<JsonElement>($"/api/client/bookings/{draft.BookingId}/report");
+    }
+
+    [Fact]
+    public async Task The_client_sees_each_cost_and_the_total()
+    {
+        var draft = await DraftWithBadElectricityAsync();
+        await BreakPlumbingAsync(draft);
+        (await SaveCostAsync(draft, Electricity, 200, 350)).EnsureSuccessStatusCode();
+        (await SaveCostAsync(draft, Plumbing, 50, 80)).EnsureSuccessStatusCode();
+
+        var view = await IssueAndViewAsync(draft);
+
+        var section = view.GetProperty("sections").EnumerateArray().Single(s => s.GetProperty("nameAr").GetString() == Plumbing);
+        Assert.Equal(50, section.GetProperty("repairCostMin").GetInt32());
+        Assert.Equal(80, section.GetProperty("repairCostMax").GetInt32());
+        var total = view.GetProperty("repairCost");
+        Assert.Equal(250, total.GetProperty("min").GetInt32());
+        Assert.Equal(430, total.GetProperty("max").GetInt32());
+        Assert.False(total.GetProperty("isPartial").GetBoolean());
+        Assert.Equal(RepairCosts.Notice, total.GetProperty("notice").GetString());
+
+        var pdf = await draft.Client.GetAsync($"/api/reports/{view.GetProperty("id").GetGuid()}/pdf");
+        Assert.Equal(HttpStatusCode.OK, pdf.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_problem_without_a_cost_makes_the_total_partial()
+    {
+        var draft = await DraftWithBadElectricityAsync();
+        await BreakPlumbingAsync(draft);
+        (await SaveCostAsync(draft, Electricity, 200, 350)).EnsureSuccessStatusCode();
+
+        var total = (await IssueAndViewAsync(draft)).GetProperty("repairCost");
+
+        Assert.Equal(200, total.GetProperty("min").GetInt32());
+        Assert.True(total.GetProperty("isPartial").GetBoolean());
+        Assert.Contains(RepairCosts.PartialNotice, total.GetProperty("notice").GetString());
+    }
+
+    [Fact]
+    public async Task Without_any_cost_there_is_no_total()
+    {
+        var view = await IssueAndViewAsync(await DraftWithBadElectricityAsync());
+        Assert.Equal(JsonValueKind.Null, view.GetProperty("repairCost").ValueKind);
     }
 }

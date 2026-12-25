@@ -67,6 +67,9 @@ public static class ReportPdfBuilder
                         col.Item().Element(c => SectionBlock(c, section, explanation, photoPaths, r.IsLand));
                     }
 
+                    if (r.RepairCost is { } cost)
+                        col.Item().Element(c => RepairCostBlock(c, cost));
+
                     if (r.AiExplanation is not null)
                         col.Item().Text("الشرح المفصّل في هذا التقرير أُعدّ بمساعدة الذكاء الاصطناعي اعتماداً على تقييم المهندس وملاحظاته فقط، ولا يحلّ محلّ تقييمه الفني.")
                             .FontSize(9).FontColor(Muted);
@@ -146,6 +149,21 @@ public static class ReportPdfBuilder
         });
     }
 
+    /// K3: the total of the engineer's rough repair costs, always with its notice.
+    private static void RepairCostBlock(IContainer c, RepairCostSummaryDto cost)
+    {
+        c.Background(Colors.Grey.Lighten4).Padding(12).Column(col =>
+        {
+            col.Spacing(4);
+            col.Item().Row(row =>
+            {
+                row.RelativeItem().AlignMiddle().Text("مجموع كلفة الإصلاح التقريبية").FontSize(13).Bold();
+                row.AutoItem().Text(CostRange(cost.Min, cost.Max)).FontSize(14).Bold();
+            });
+            col.Item().Text(cost.Notice).FontSize(9).FontColor(Muted);
+        });
+    }
+
     private static void SummaryBlock(IContainer c, string summary)
     {
         c.Column(col =>
@@ -206,6 +224,10 @@ public static class ReportPdfBuilder
 
             if (!string.IsNullOrWhiteSpace(s.Notes))
                 col.Item().Text(s.Notes);
+
+            // K3: only what the engineer wrote himself
+            if (s.RepairCostMin is int min && s.RepairCostMax is int max)
+                Line(col, "كلفة الإصلاح التقريبية", CostRange(min, max));
 
             // The section's own photos come before the items, so they don't look like the last item's
             var itemPhotoIds = s.Items.SelectMany(i => i.Photos).Select(p => p.Id).ToHashSet();
@@ -283,6 +305,10 @@ public static class ReportPdfBuilder
             t.Span($"{label}: ").Bold();
             t.Span(value);
         });
+
+    // "from .. to .." in words: a dash between two numbers can be read backwards in Arabic
+    private static string CostRange(int min, int max) =>
+        min == max ? $"حوالي {Num(min)} دينار" : $"من {Num(min)} إلى {Num(max)} دينار";
 
     private static string PropertyDetails(BookingPropertyDto p)
     {

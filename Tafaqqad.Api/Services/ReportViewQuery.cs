@@ -39,6 +39,8 @@ public static class ReportViewQuery
                     s.SectionTypeId,
                     s.Rating,
                     s.Notes,
+                    s.RepairCostMin,
+                    s.RepairCostMax,
                     Photos = s.Photos
                         .OrderBy(p => p.SortOrder)
                         .Select(p => new { p.Id, p.Caption, p.SortOrder, p.ReportItemId })
@@ -60,7 +62,7 @@ public static class ReportViewQuery
             .OrderBy(i => i.CreatedAt).ThenBy(i => i.Id)
             .ToListAsync();
 
-        return new ReportViewDto
+        var view = new ReportViewDto
         {
             Id = r.Id,
             BookingId = r.BookingId,
@@ -103,12 +105,16 @@ public static class ReportViewQuery
                     SortOrder = t.SortOrder,
                     Rating = s?.Rating?.ToString(),
                     Notes = s?.Notes,
+                    RepairCostMin = s?.RepairCostMin,
+                    RepairCostMax = s?.RepairCostMax,
                     Photos = section is null ? new() : ReportItemMapper.Photos(section.Photos),
                     // only what the engineer saved (a report written before the checklist has no items)
                     Items = ReportItemMapper.Items(t.Id, section, itemTypes, items, withUnsaved: false)
                 };
             }).ToList()
         };
+        view.RepairCost = RepairCosts.Summarize(view.Sections);
+        return view;
     }
 
     private static AiExplanationDto? ParseExplanation(string? json)
