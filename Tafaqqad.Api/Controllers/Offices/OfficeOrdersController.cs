@@ -126,7 +126,7 @@ public class OfficeOrdersController : OfficeApiController
         // Active work: nearest day first. History (completed, closed, all): newest first.
         var nearestFirst = tabKey is "new" or "awaiting-client" or "upcoming" or "in-progress";
         filtered = nearestFirst
-            ? filtered.OrderBy(b => b.ScheduledDate).ThenBy(b => b.CreatedAt)
+            ? filtered.OrderBy(b => b.ScheduledDate).ThenBy(b => b.TimeSlot == BookingTimeSlot.Afternoon).ThenBy(b => b.CreatedAt)
             : filtered.OrderByDescending(b => b.ScheduledDate).ThenByDescending(b => b.CreatedAt);
 
         var total = await filtered.CountAsync();
@@ -139,6 +139,7 @@ public class OfficeOrdersController : OfficeApiController
                 b.Id,
                 b.Status,
                 b.ScheduledDate,
+                b.TimeSlot,
                 b.CreatedAt,
                 b.InitialPrice,
                 b.FinalPrice,
@@ -164,6 +165,7 @@ public class OfficeOrdersController : OfficeApiController
                 IsExpired = IsExpired(r.Status, r.ScheduledDate, today),
                 NeedsDecision = DecisionStatuses.Contains(r.Status) && r.ScheduledDate >= today,
                 ScheduledDate = r.ScheduledDate,
+                TimeSlot = r.TimeSlot?.ToString(),
                 CreatedAt = r.CreatedAt,
                 InitialPrice = r.InitialPrice,
                 FinalPrice = r.FinalPrice,
@@ -191,6 +193,7 @@ public class OfficeOrdersController : OfficeApiController
                 x.Id,
                 x.Status,
                 x.ScheduledDate,
+                x.TimeSlot,
                 x.CreatedAt,
                 x.InitialPrice,
                 x.FinalPrice,
@@ -236,6 +239,7 @@ public class OfficeOrdersController : OfficeApiController
             NeedsDecision = DecisionStatuses.Contains(b.Status) && !expired,
             CanCancel = OfficeCancellable.Contains(b.Status) && !expired,
             ScheduledDate = b.ScheduledDate,
+            TimeSlot = b.TimeSlot?.ToString(),
             CreatedAt = b.CreatedAt,
             InitialPrice = b.InitialPrice,
             FinalPrice = b.FinalPrice,
@@ -440,7 +444,7 @@ public class OfficeOrdersController : OfficeApiController
         {
             await _email.SendAsync(booking.Client.Email, "تم قبول طلب الفحص - تفقّد",
                 $"مرحباً {booking.Client.FullName}،{Environment.NewLine}" +
-                $"وافق {office.Name} على طلب الفحص بتاريخ {booking.ScheduledDate:yyyy-MM-dd}.{Environment.NewLine}" +
+                $"وافق {office.Name} على طلب الفحص بتاريخ {TimeSlots.When(booking)}.{Environment.NewLine}" +
                 $"المهندس: {engineer.User.FullName}{Environment.NewLine}" +
                 $"السعر النهائي: {finalPrice:0.##} دينار" +
                 (priceReason is null ? "" : $"{Environment.NewLine}سبب تعديل السعر: {priceReason}") +

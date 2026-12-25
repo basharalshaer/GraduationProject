@@ -54,6 +54,7 @@ public class AppDbContext : DbContext
         cb.Properties<ItemRating>().HaveConversion<string>().HaveMaxLength(30);
         cb.Properties<RejectionReasonCode>().HaveConversion<string>().HaveMaxLength(30);
         cb.Properties<AdRequestStatus>().HaveConversion<string>().HaveMaxLength(30);
+        cb.Properties<BookingTimeSlot>().HaveConversion<string>().HaveMaxLength(30);
 
         cb.Properties<decimal>().HavePrecision(18, 2);   // money and areas
     }

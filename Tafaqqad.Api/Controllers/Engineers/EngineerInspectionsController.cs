@@ -80,7 +80,7 @@ public class EngineerInspectionsController : EngineerApiController
         // Work to do: nearest day first. Completed: newest first.
         filtered = tabKey == "completed"
             ? filtered.OrderByDescending(b => b.ScheduledDate)
-            : filtered.OrderBy(b => b.ScheduledDate).ThenBy(b => b.CreatedAt);
+            : filtered.OrderBy(b => b.ScheduledDate).ThenBy(b => b.TimeSlot == BookingTimeSlot.Afternoon).ThenBy(b => b.CreatedAt);
 
         var total = await filtered.CountAsync();
 
@@ -92,6 +92,7 @@ public class EngineerInspectionsController : EngineerApiController
                 b.Id,
                 b.Status,
                 b.ScheduledDate,
+                b.TimeSlot,
                 ClientName = b.Client.FullName,
                 ClientPhone = b.Client.Phone,
                 PropertyType = b.Property.Type,
@@ -118,6 +119,7 @@ public class EngineerInspectionsController : EngineerApiController
                 Status = r.Status.ToString(),
                 Tab = TabOf(r.Status),
                 ScheduledDate = r.ScheduledDate,
+                TimeSlot = r.TimeSlot?.ToString(),
                 IsToday = r.ScheduledDate == today,
                 CanStart = r.Status == BookingStatus.Paid && r.ScheduledDate <= today,
                 ClientName = r.ClientName,
@@ -148,6 +150,7 @@ public class EngineerInspectionsController : EngineerApiController
                 x.Id,
                 x.Status,
                 x.ScheduledDate,
+                x.TimeSlot,
                 OfficeName = x.Office.Name,
                 Client = new { x.Client.FullName, x.Client.Phone },
                 x.Property,
@@ -165,6 +168,7 @@ public class EngineerInspectionsController : EngineerApiController
             Status = b.Status.ToString(),
             Tab = TabOf(b.Status),
             ScheduledDate = b.ScheduledDate,
+            TimeSlot = b.TimeSlot?.ToString(),
             IsToday = b.ScheduledDate == today,
             CanStart = b.Status == BookingStatus.Paid && b.ScheduledDate <= today,
             OfficeName = b.OfficeName,
