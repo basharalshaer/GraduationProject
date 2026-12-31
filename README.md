@@ -32,6 +32,7 @@ This repository is the **ASP.NET Core Web API**. The React frontend (Vite, Arabi
 | API docs | Swagger UI (Swashbuckle), with an **Authorize** button for the JWT |
 | Email | `ConsoleEmailSender`: emails are printed to the log during development |
 | Files | `LocalFileStorage`: uploads are saved in a private `Uploads/` folder |
+| QR codes | QRCoder (MIT), for the code on the report PDF |
 | PDF | QuestPDF with the Cairo font. It is used under the QuestPDF Community License for this educational project; check the license again before any commercial use |
 | Tests | xUnit and `WebApplicationFactory`: integration tests on a real SQL Server database (see [Tests](#tests)) |
 | Frontend | React 19 + Vite + react-router (separate project) |
@@ -94,7 +95,7 @@ In Visual Studio: **Tools → NuGet Package Manager → Package Manager Console*
 Update-Database
 ```
 
-This creates `TafaqqadDb` in LocalDB with all tables. When the app first starts, the seeder adds the admin account and the 5 report section types.
+This creates `TafaqqadDb` in LocalDB with all tables. When the app first starts, the seeder adds the admin account and the 9 report section types (5 for buildings, 4 for land).
 
 Command-line alternative: `dotnet ef database update` (needs `dotnet tool install --global dotnet-ef`).
 
@@ -165,7 +166,7 @@ It works **without internet** once `start-demo.cmd` has run one time on that mac
 | `BookingExpiry:ReplyHours` | `48` | How long the office or the client has to reply |
 | `BookingExpiry:CheckEveryMinutes` | `60` | How often it checks |
 | `Commission:Percent` | `10` | The platform's share of a paid booking (0–100), taken from the office's money. Copied onto each payment, so a change only affects new payments |
-| `App:FrontendBaseUrl` | `http://localhost:5173` | Used to build the links in emails (`/set-password?token=...`) |
+| `App:FrontendBaseUrl` | `http://localhost:5173` | Used to build the links in emails (`/set-password?token=...`) and the link inside the QR of a report (`/verify/{token}`). It is printed on the PDF, so set the real address **before** issuing a report: a phone can't open `localhost` |
 | `Cors:Origins` | `["http://localhost:5173", ...]` | Frontend addresses allowed to call the API |
 
 ### User Secrets (per developer, never committed)
@@ -281,15 +282,45 @@ A client can review a booking **once**, after it is `Completed`.
 - A review can't be edited or deleted. If a comment is abusive, the office contacts the admin, who can **hide the comment**. The text is removed, the **stars stay** (so the average doesn't change), the old text is kept in the audit log, and both the client and the office are emailed. The office email doesn't name the client.
 - `GET /api/client/bookings/{id}` returns `canReview` (true for a completed booking without a review) and, after reviewing, the `review`.
 
-### Status of Person B's part
+### Issued reports: PDF, QR and verification
 
-Done: bookings (list, details, cancel, price approval, payment), the office orders (list, details, accept with engineer and price, reject), the engineer inspections and the live report (sections, photos, issue), and reviews. Swagger lists every route.
+- When a report is issued, its PDF is created: the office seal, the engineer and their syndicate number, the score, the sections, and a QR code. If the file is missing later, it is built again on the next download.
+- The QR holds a random 128-bit code (`InspectionReport.VerifyToken`), made when the report is issued. It is not the report number, because `RPT-2026-0002` is easy to guess.
+- Anyone who scans it sees the original report number, score, date, office, engineer and property type, and compares them with the paper. The answer never holds the client, the address or any id. `officeCity` is the city of the office, not of the property.
+- A wrong code and a report that isn't issued get the same **404** `REPORT_NOT_FOUND`.
+- Limit: the check reveals a changed number, score or date, but not a changed sentence inside the report.
+- Reports issued before this feature have no QR.
 
-Still open:
+### Land reports
 
-- The report view for the client and the office, and the PDF of an issued report (in review).
-- The AI-assisted summary and QR codes (phase 2, not started).
-- Refunds after payment (the team has not decided yet).
+Land has four sections of its own (weights in brackets): التربة وسطح الأرض (30), الميول والمياه (25), الحدود والعوائق (20) and الوصول والخدمات (25). Every other property type keeps the five building sections.
+
+- `ReportSectionTypes` is the only place that decides which sections a report has. A land report already written with the building sections keeps them.
+- The report has `isLand: true`. The client and office view and the PDF also carry a `notice`: this is a visual inspection, and it doesn't replace a soil investigation report.
+- The sections and weights are the team's proposal and need the review of a civil engineer.
+
+### Repair cost
+
+The engineer can write a rough cost (from, to, in whole dinars) for a section that is `NeedsMaintenance` or `Bad`. It is optional.
+
+- **The AI never estimates a cost and never receives these numbers.** They come only from the engineer.
+- The cost doesn't change the score. It is removed when the section has no problem any more, and can't change after the report is issued.
+- The client and office view returns `repairCost: { min, max, isPartial, notice }`, or null when no cost was given. `isPartial` means that a section with a problem has no cost. The `notice` (a rough estimate, not a quote) is always shown beside the total.
+
+### Featured offices
+
+The admin features an **Active** office until a date. The deal is made outside the platform and no money is stored. Featured offices show in their own block, in random order, and **never change the "top rated" list**, which asks for offices with at least 3 reviews (`minReviews=3`). An office that stops being Active disappears from the block, but its period keeps running.
+
+### Ads of maintenance companies
+
+1. A company sends the public form (no account).
+2. The admin rejects the request, or approves it with the report sections and the last day.
+3. The ad shows to the client under a section of their report that needs work, at most three ads per section, picked at random.
+
+- Ads are not in the PDF, don't reach the AI, and never change the score. Land sections can't have ads.
+- Payment happens outside the platform.
+- A click is stored with the ad and the time only, nothing about the visitor, so the numbers are estimates.
+- Changing the last day of an ended or stopped ad puts it back on air.
 
 ---
 
@@ -340,6 +371,10 @@ Base URL: `https://localhost:7281/api`. JSON uses camelCase. Enum values are sen
 | GET | `/{id}` | Owner, completeness checklist, engineers, last 20 audit rows |
 | POST | `/{id}/suspend` | `{ reason }` (5–500 characters). Refused with 409 `OFFICE_HAS_ACTIVE_WORK` while the office has paid work; otherwise hides the office, cancels its unpaid bookings and emails the owner and the affected clients. Returns `{ status, emailSent, cancelledBookings, clientEmailsSent }` |
 | POST | `/{id}/reactivate` | Lifts the suspension; Active again only if complete |
+| POST | `/{id}/feature` | `{ "until": "2027-01-31" }`: the last featured day (Jordan calendar, at most 366 days ahead). Calling it again changes the date. 409 `OFFICE_NOT_ACTIVE`, 400 `INVALID_UNTIL` |
+| POST | `/{id}/unfeature` | Ends it now. 409 `NOT_FEATURED` |
+
+The list also takes `featured=true`, and returns `featuredCount`.
 
 ### Admin – audit log – `api/admin/audit-logs` (Admin)
 
@@ -353,6 +388,25 @@ Base URL: `https://localhost:7281/api`. JSON uses camelCase. Enum values are sen
 | Method | Route | Purpose |
 |---|---|---|
 | GET | `/?from=&to=` | The platform's commission: `earned` (report issued, or a late cancel that kept part of the price), `pending` (paid, no report yet) and `offices`. `from` and `to` are Jordan days, both included, and filter the earned part only |
+
+### Admin – ad requests – `api/admin/ad-requests` (Admin)
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | `/?status=&search=&page=&pageSize=` | Requests with counts per status (`Pending`, `Approved`, `Rejected`) |
+| GET | `/{id}` | Details; `canReview` is true while it is pending |
+| GET | `/{id}/image` | The ad image |
+| POST | `/{id}/approve` | `{ sectionTypeIds, until }`. The ad starts now and runs through `until` (at most 366 days ahead). 400 `SECTIONS_REQUIRED`, `INVALID_SECTIONS`, `INVALID_UNTIL`; 409 `NOT_PENDING`, `APPROVE_FAILED` |
+| POST | `/{id}/reject` | `{ reason }`. 409 `NOT_PENDING` |
+
+### Admin – ads – `api/admin/ads` (Admin)
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | `/section-types` | The report sections an ad can show under |
+| GET | `/?state=&search=&page=&pageSize=` | Ads with counts per state (`Active`, `Expired`, `Deactivated`), `clicks` and `clicksLast30Days` |
+| POST | `/{id}/duration` | `{ until }`: a new last day. 400 `INVALID_UNTIL` |
+| POST | `/{id}/deactivate` | Stops a running ad. 409 `NOT_ACTIVE` |
 
 ### Office portal – `api/office/...` (Office)
 
@@ -377,10 +431,38 @@ Only **Active** offices are returned. An Incomplete, Suspended or unknown office
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/?city=&propertyType=&maxPricePerM2=&minRating=&search=&sort=rating\|price\|newest&page=&pageSize=` | Office list with `total` and `cities` |
+| GET | `/?city=&propertyType=&maxPricePerM2=&minRating=&minReviews=&search=&sort=rating\|price\|newest&page=&pageSize=` | Office list with `total` and `cities`. `minReviews` keeps only offices with that many reviews |
+| GET | `/featured?count=` | Active offices that are featured now, in random order (`count` 1–8, default 4) |
 | GET | `/{id}` | Details: description, `prices` (`pricePerM2` per property type), `startingPricePerM2`, working hours (week starts Saturday), engineer count |
 | GET | `/{id}/logo` | The logo image (PNG or JPG only) |
 | GET | `/compare?ids=id1,id2,...` | Compare 2–4 offices side by side; unavailable ones are listed in `missingIds` |
+
+### Public ads – `api/ad-requests` and `api/ads` (no login)
+
+| Method | Route | Purpose |
+|---|---|---|
+| POST | `/api/ad-requests` | Apply for an ad (**multipart**): `CompanyName`, `ContactName`, `Email`, `Phone` or `WebsiteUrl` (`https` only), `Description` (up to 300), `Image` (JPG or PNG, max 5 MB). Returns `{ referenceNo, message }`. 400 `CONTACT_REQUIRED`, `INVALID_PHONE`, `INVALID_WEBSITE`, `INVALID_IMAGE`; 409 `REQUEST_ALREADY_OPEN` |
+| GET | `/api/ads?sectionTypeIds=a&sectionTypeIds=b` | Running ads for these sections (at most 5 asked), as a flat list with a `sectionTypeId` on each. Ask only for sections that need work |
+| GET | `/api/ads/{id}/image` | The image of a running ad |
+| POST | `/api/ads/{id}/click` | Counts a click (204) |
+
+### Reports – view, PDF and verification
+
+| Method | Route | Who | Purpose |
+|---|---|---|---|
+| GET | `/api/client/bookings/{bookingId}/report` | Client | The issued report of the client's own booking. 404 `REPORT_NOT_READY` before that |
+| GET | `/api/office/orders/{bookingId}/report` | Office | The report of the office's own order, draft or issued |
+| GET | `/api/reports/{reportId}/pdf` | Admin, or the report's engineer, office or client | Downloads the PDF of an issued report. Anyone else gets 404 |
+| GET | `/api/reports/verify/{token}` | public | The page behind the QR: `{ reportNo, officeName, officeCity, engineerName, issuedAt, overallScore, propertyType }`. 404 `REPORT_NOT_FOUND` |
+| PUT | `/api/engineer/inspections/{bookingId}/report/sections/{sectionTypeId}/repair-cost` | Engineer | `{ min, max }`, or both null to remove it. Returns the whole report. 400 `INVALID_COST`, `UNKNOWN_SECTION`; 409 `SECTION_HAS_NO_PROBLEM`, `REPORT_ISSUED`, `NOT_IN_PROGRESS` |
+
+### Client properties – `api/client/properties` (Client)
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | `/?page=&pageSize=` | The client's own properties, the last booked first. Each has its `bookings` (newest first) with the issued `report` or null. `pageSize` is 1–50 |
+
+Bookings made before this feature each created their own property, so an old property can appear more than once.
 
 ### Client bookings – `api/client/bookings` (Client)
 
@@ -405,6 +487,7 @@ Body:
 }
 ```
 
+- **To book again for a saved property**, send `propertyId` (from `GET /api/client/properties`) instead of `propertyType` and `property`; sending both, or neither, gives **400**. The saved details are used as they are, and the price is calculated again. A property that isn't the client's gives **404** `PROPERTY_NOT_FOUND`.
 - `propertyType` is `Apartment`, `Villa`, `Commercial` or `Land`; the office must have a price per m² for it (`prices` in `GET /api/offices/{id}`). The starting price is calculated by the server: **price per m² × `areaM2`, rounded to 2 decimals**, and saved in the booking (later price changes don't affect it). The client never sends a price.
 - `areaM2` is 10–100000; `floor` -5–100; `bedrooms` and `bathrooms` 0–50; `buildingAge` 0–200 (these four are optional); `address` is 5–300 characters.
 - Send both `lat` and `lng` (the pin on the map), or neither. **A booking needs a location: the pin, `locationUrl`, or both** (neither gives **400** `LOCATION_REQUIRED`). `locationUrl` is an `http(s)` link of at most 500 characters to Google Maps (`google.com/maps`, `maps.google.com`, `maps.app.goo.gl`, `goo.gl/maps`), Waze, Apple Maps or OpenStreetMap, otherwise **400** `INVALID_LOCATION_URL`. The server only stores the link and never opens it. The client booking details, the office order details and the engineer inspections return `lat`, `lng` and `locationUrl`.
@@ -426,6 +509,7 @@ Body:
 | 400 | `INVALID_TIME_SLOT` | `timeSlot` is not `Morning` (9-13) or `Afternoon` (13-17). It is optional: null means any time |
 | 400 | `SLOT_CLOSED` | The office is closed in that part of the day |
 | 403 | `ACCOUNT_NOT_ACTIVE` | The client account isn't active |
+| 404 | `PROPERTY_NOT_FOUND` | `propertyId` is unknown or belongs to another client |
 | 409 | `TOO_MANY_OPEN_BOOKINGS` | Already 5 open requests |
 | 409 | `DUPLICATE_BOOKING` | Already an open request with this office on that day |
 | 409 | `FULLY_BOOKED` | The office has no place left that day |
@@ -505,7 +589,8 @@ Every error has a JSON body the frontend can read:
 |---|---|---|
 | `login` | 10 per 5 minutes | login, verify OTP, set password, reset password |
 | `send-code` | 5 per 15 minutes | register, resend OTP, forgot password, resend engineer activation |
-| `public-form` | 5 per hour | office request form, respond, track |
+| `public-form` | 5 per hour | office request form, respond, track, ad request form |
+| `ad-click` | 20 per minute | clicks on an ad |
 | `create-booking` | 10 per hour, **per logged-in user** | create a booking |
 | global | 300 per minute | everything |
 
@@ -548,7 +633,7 @@ $env:TAFAQQAD_TEST_CONNECTION = "Server=(localdb)\MSSQLLocalDB;Database=Tafaqqad
 
 **Safety rule:** the database name must end with `_Tests`. Otherwise the tests refuse to start, because they delete and recreate that database.
 
-What is covered: the public offices list and the admin login, the client review endpoint (rules, errors, name display, the office average), the admin moderation (hide a comment, the audit row, both emails, roles), the public, office and admin review lists, and requests that arrive at the same moment (two reviews of one booking, eight clients reviewing one office).
+What is covered: the public offices list and the admin login, the client review endpoint (rules, errors, name display, the office average), the admin moderation (hide a comment, the audit row, both emails, roles), the public, office and admin review lists, and requests that arrive at the same moment (two reviews of one booking, eight clients reviewing one office). Also: featured offices, ad requests and ads, the QR verification (with the exact list of public fields), client properties and booking a saved property, land reports, and repair costs. GitHub Actions (`.github/workflows/ci.yml`) runs the tests on every pull request.
 
 Writing a new test:
 
@@ -567,18 +652,22 @@ Known log noise: when two reviews of the same booking arrive together, EF logs a
 Controllers/
   Accounts/AuthController.cs
   Admin/AdminOfficeRequestsController.cs, AdminOfficesController.cs, AdminAuditLogsController.cs,
-        AdminReviewsController.cs
-  Clients/ClientApiController.cs (base), ClientBookingsController.cs, ClientReviewController.cs
+        AdminReviewsController.cs, AdminAdRequestsController.cs, AdminAdsController.cs
+  Clients/ClientApiController.cs (base), ClientBookingsController.cs, ClientReviewController.cs,
+          ClientReportController.cs, ClientPropertiesController.cs
   Offices/OfficeApiController.cs (base), OfficeProfile/Prices/Schedule/Engineers/Dashboard controllers,
-          OfficeRequestsController.cs, OfficeMyReviewsController.cs
-  Public/OfficesController.cs, OfficeReviewsController.cs
+          OfficeRequestsController.cs, OfficeMyReviewsController.cs, OfficeReportController.cs
+  Public/OfficesController.cs, OfficeReviewsController.cs, ReportVerifyController.cs,
+         AdRequestsController.cs, AdsController.cs
+  Shared/ReportPdfController.cs
 Data/            AppDbContext.cs (tables and rules), DbSeeder.cs
 Dtos/            request and response shapes
 Infrastructure/  GlobalExceptionHandler.cs
 Migrations/      EF Core migrations
 Models/Entities  one class per table
 Models/Enums     all enums
-Services/        JWT, email-link tokens, OTP, email sender, file storage, OfficeStatusService
+Services/        JWT, email-link tokens, OTP, email sender, file storage, OfficeStatusService,
+                 report view, PDF and sections, repair costs, ad schedule
 Program.cs       configuration checks, services, middleware pipeline
 ```
 
