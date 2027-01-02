@@ -1,5 +1,11 @@
 # Tafaqqad (تفقّد) – Backend API
 
+<p align="center">
+  <a href="https://basharalshaer.github.io/GraduationProject/">
+    <img alt="Live preview" src="https://img.shields.io/badge/%E2%96%B6%20Live%20Preview-open%20the%20website-0d6e75?style=for-the-badge" />
+  </a>
+</p>
+
 Tafaqqad is a property-inspection platform. A person who wants to buy an apartment, villa, commercial unit or land books an inspection from a licensed engineering office. The office assigns one of its engineers, the engineer inspects the property and uploads photos and notes, and the client receives a report with everything that needs repair.
 
 This repository is the **ASP.NET Core Web API**. The React frontend (Vite, Arabic, right-to-left) talks to it over JSON.
