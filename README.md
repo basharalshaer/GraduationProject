@@ -4,6 +4,16 @@ Tafaqqad is a property-inspection platform. A person who wants to buy an apartme
 
 This repository is the **ASP.NET Core Web API**. The React frontend (Vite, Arabic, right-to-left) talks to it over JSON.
 
+## Live demo
+
+**[Open the live preview of the website](https://basharalshaer.github.io/GraduationProject/)** (GitHub Pages).
+
+It is the real React frontend running with sample data inside the browser, so it needs no backend and nothing you do is saved.
+Log in with any email and password to see the client side: offices, comparing, booking, approving a price, paying, the inspection
+report with its AI explanation and repair costs, the ads, and «عقاراتي». Registration, the office / engineer / admin portals and file
+uploads are only available when you run the full system (see below). The frontend code is in
+[Mahmoud915847/tafaqqaq-app](https://github.com/Mahmoud915847/tafaqqaq-app).
+
 ---
 
 ## Contents
