@@ -1,0 +1,60 @@
+name: Deploy demo to GitHub Pages
+
+# The live preview of the website: the React frontend (repository Mahmoud915847/tafaqqaq-app) built in demo mode,
+# where a fake in-browser server answers with sample data. It needs no backend and saves nothing.
+# Turn it on once: this repository's Settings -> Pages -> Source: "GitHub Actions".
+# Then run it from the Actions tab ("Run workflow"); the frontend branch to build can be typed in (default: main).
+on:
+  workflow_dispatch:
+    inputs:
+      frontend_ref:
+        description: Frontend branch or tag to build
+        default: main
+        required: true
+  push:
+    branches: [master]
+    paths:
+      - .github/workflows/demo.yml
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Mahmoud915847/tafaqqaq-app
+          ref: ${{ github.event.inputs.frontend_ref || 'main' }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+        env:
+          VITE_DEMO: 'true'
+          VITE_API_URL: https://demo.invalid/api
+          VITE_BASE: /${{ github.event.repository.name }}/
+      # GitHub Pages has no server-side routing: a page it cannot find is answered with 404.html, so give it the app
+      - run: cp dist/index.html dist/404.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
